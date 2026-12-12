@@ -5,7 +5,7 @@ import { NEUTRAL_GAMEPAD, type GamepadState } from './protocol';
  * Real controllers plugged into this computer, driving the simulated robot.
  *
  * <p>The browser's Gamepad API has no event for stick motion &mdash; a pad is a thing you poll.
- * So this samples on the same fixed interval the keyboard stand-in uses, which is also how the
+ * So this samples on a fixed interval, once per simulator control cycle, which is also how the
  * Driver Station samples: an OpMode reads stick positions every loop and never sees events.</p>
  *
  * <p>Pads take robot slots in the order the browser lists them: the first connected pad is
@@ -19,7 +19,12 @@ import { NEUTRAL_GAMEPAD, type GamepadState } from './protocol';
  * That is a browser privacy rule, not a bug here &mdash; press a button and the pad appears.</p>
  */
 
-const SAMPLE_INTERVAL_MS = 50;
+/**
+ * One sample per simulator control cycle (20 ms). Sampling slower than the robot reads its
+ * sticks only adds lag: at 50 ms a stick movement waited up to two and a half cycles for the
+ * next sample before the OpMode could see it.
+ */
+const SAMPLE_INTERVAL_MS = 20;
 
 /** Sticks rest a little off-center, and the robot should not creep while nobody is touching it. */
 const STICK_DEADZONE = 0.08;

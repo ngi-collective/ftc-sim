@@ -14,6 +14,8 @@ import {
   type CameraMount,
   type CameraMountPayload,
   type CameraStreamInfo,
+  type ConfigRecord,
+  type RobotConfigList,
   type DeviceState,
   type GamepadState,
   type LayoutRecord,
@@ -125,6 +127,20 @@ export interface Dashboard {
   savedCameraMount: { path: string } | null;
   /** Clock and alliance, as the server last reported them. */
   simStatus: SimStatus;
+  /**
+   * The robot descriptions the server has in {@code robot-config/}, and that directory, or null
+   * before the first {@code config/list}. Asked for on connect, like the layouts.
+   */
+  robotConfigs: RobotConfigList | null;
+  /** The last description this browser asked for with {@link loadRobotConfig}. */
+  loadedRobotConfig: ConfigRecord | null;
+  /** Where the last save landed. */
+  savedRobotConfig: { name: string; path: string } | null;
+  /** Why the last config request was refused, or null once a later one succeeds. */
+  robotConfigError: string | null;
+  loadRobotConfig: (name: string) => void;
+  /** Validated by the server's own loader before it replaces anything on disk. */
+  saveRobotConfig: (name: string, config: unknown) => void;
   init: (className: string) => void;
   start: () => void;
   stop: () => void;
@@ -194,6 +210,12 @@ export function useDashboard(url?: string): Dashboard {
   const [simStatus, setSimStatus] = useState<SimStatus>(DEFAULT_SIM_STATUS);
   const [simScore, setSimScore] = useState<SimScore | null>(null);
   const [simScenarios, setSimScenarios] = useState<SimScenarios | null>(null);
+  const [robotConfigs, setRobotConfigs] = useState<RobotConfigList | null>(null);
+  const [loadedRobotConfig, setLoadedRobotConfig] = useState<ConfigRecord | null>(null);
+  const [savedRobotConfig, setSavedRobotConfig] = useState<{ name: string; path: string } | null>(
+    null,
+  );
+  const [robotConfigError, setRobotConfigError] = useState<string | null>(null);
   const [pose, setPose] = useState<SimPose | null>(null);
   const poseRef = useRef<SimPose | null>(null);
   const poseListeners = useRef(new Set<(pose: SimPose) => void>());
@@ -244,6 +266,16 @@ export function useDashboard(url?: string): Dashboard {
       setLoadedLayout,
       setSavedLayout,
       setSimConfig,
+      setRobotConfigs,
+      setLoadedRobotConfig: (record) => {
+        setRobotConfigError(null);
+        setLoadedRobotConfig(record);
+      },
+      setSavedRobotConfig: (saved) => {
+        setRobotConfigError(null);
+        setSavedRobotConfig(saved);
+      },
+      setRobotConfigError,
       // A scene is the server saying the field has been rearranged — INIT rebuilds the world and
       // puts every ball back where the scenario placed it. The scene carries those positions, so
       // every body frame older than it is now a lie about where things are.
@@ -280,6 +312,7 @@ export function useDashboard(url?: string): Dashboard {
         setConnected(true);
         // The OpMode list arrives unasked; saved layouts have to be asked for.
         socket.send(JSON.stringify({ namespace: 'layout', type: 'list', payload: {} }));
+        socket.send(JSON.stringify({ namespace: 'config', type: 'list', payload: {} }));
       };
       socket.onclose = () => {
         setConnected(false);
@@ -387,6 +420,19 @@ export function useDashboard(url?: string): Dashboard {
     saveCameraMount: useCallback(() => send('sim', 'camera-save', {}), [send]),
     revertCameraMount: useCallback(() => send('sim', 'camera-revert', {}), [send]),
     simStatus,
+    robotConfigs,
+    loadedRobotConfig,
+    savedRobotConfig,
+    robotConfigError,
+    loadRobotConfig: useCallback((name: string) => send('config', 'load', { name }), [send]),
+    saveRobotConfig: useCallback(
+      (name: string, config: unknown) => {
+        setRobotConfigError(null);
+        setSavedRobotConfig(null);
+        send('config', 'save', { name, config });
+      },
+      [send],
+    ),
     setSimTime: useCallback(
       (multiplier: number, paused: boolean) => send('sim', 'time', { multiplier, paused }),
       [send],

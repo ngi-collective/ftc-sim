@@ -16,6 +16,7 @@ export type Namespace =
   | 'gamepad'
   | 'device'
   | 'layout'
+  | 'config'
   | 'sim'
   | 'camera';
 
@@ -97,6 +98,71 @@ export function parseSavedLayout(payload: unknown): { name: string; path: string
     return null;
   }
   return { name: message.name, path: message.path };
+}
+
+/**
+ * The robot config a session started without, and is waiting for before it can simulate anything:
+ * the file name the builder has to save, and why what is on disk is not usable (missing, or
+ * refused by the loader).
+ */
+export interface ConfigSetup {
+  name: string;
+  problem: string;
+}
+
+/** What {@code config/list} carries. */
+export interface RobotConfigList {
+  configs: string[];
+  directory: string;
+  /**
+   * Non-null while the server has no robot to simulate. That is what sends the page to the
+   * builder at startup, and its turning null after a save is what sends it on to the field.
+   */
+  setup: ConfigSetup | null;
+}
+
+/**
+ * The robot descriptions the server has on disk, for the config builder: the names it can load and
+ * the directory they live in. Checked like the layout list, for the same reason: it is a listing
+ * of files someone can put on disk by hand.
+ *
+ * <p>A missing or malformed {@code setup} reads as null, which is "there is a robot". That is
+ * what a server from before startup routing means, and the wrong guess the other way would pin
+ * every page to the builder.</p>
+ */
+export function parseConfigList(payload: unknown): RobotConfigList | null {
+  const message = fields(payload);
+  if (!message || !Array.isArray(message.configs) || typeof message.directory !== 'string') {
+    return null;
+  }
+  const setup = fields(message.setup);
+  return {
+    configs: message.configs.filter((name): name is string => typeof name === 'string'),
+    directory: message.directory,
+    setup:
+      setup && typeof setup.name === 'string' && typeof setup.problem === 'string'
+        ? { name: setup.name, problem: setup.problem }
+        : null,
+  };
+}
+
+/** A robot description as read off disk, by the name it was asked for under. */
+export interface ConfigRecord {
+  name: string;
+  config: Record<string, unknown>;
+}
+
+export function parseConfigRecord(payload: unknown): ConfigRecord | null {
+  const message = fields(payload);
+  const config = message ? fields(message.config) : null;
+  if (!message || typeof message.name !== 'string' || config === null || Array.isArray(config)) {
+    return null;
+  }
+  return { name: message.name, config };
+}
+
+export function parseSavedConfig(payload: unknown): { name: string; path: string } | null {
+  return parseSavedLayout(payload);
 }
 
 export interface OpModeInfo {

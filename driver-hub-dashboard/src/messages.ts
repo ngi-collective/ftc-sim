@@ -9,6 +9,9 @@
 
 import {
   parseCameraMount,
+  parseConfigList,
+  parseConfigRecord,
+  parseSavedConfig,
   parseDeviceStates,
   parseLayoutList,
   parseLayoutRecord,
@@ -19,6 +22,8 @@ import {
   parseSimScore,
   type CameraMountPayload,
   type CameraStreamInfo,
+  type ConfigRecord,
+  type RobotConfigList,
   type DeviceState,
   type Envelope,
   type LayoutRecord,
@@ -65,6 +70,17 @@ export interface MessageSinks {
   setLoadedLayout: (layout: LayoutRecord) => void;
   setSavedLayout: (saved: { name: string; path: string }) => void;
   setSimConfig: (config: SimConfig) => void;
+  /** The robot descriptions on the server's disk, for the config builder's picker. */
+  setRobotConfigs: (list: RobotConfigList) => void;
+  /** One robot description, answering this browser's {@code config/load}. */
+  setLoadedRobotConfig: (record: ConfigRecord) => void;
+  /** Where the last {@code config/save} landed. */
+  setSavedRobotConfig: (saved: { name: string; path: string }) => void;
+  /**
+   * A refused {@code config/*} request, kept apart from {@link setError}: a save the loader refused
+   * belongs on the builder, next to the fields it names, not in the strip over the field view.
+   */
+  setRobotConfigError: (message: string) => void;
   setSimScene: (scene: ScenePayload) => void;
   setCameraStream: (stream: CameraStreamInfo) => void;
   setCameraMount: (mount: CameraMountPayload) => void;
@@ -148,7 +164,9 @@ export function applyMessage(envelope: Envelope, sinks: MessageSinks): void {
     // Any namespace may answer with an error, including one this build has never heard of, so this
     // is checked before the dispatch rather than inside it.
     const message = (envelope.payload as { message?: unknown } | null | undefined)?.message;
-    if (typeof message === 'string') sinks.setError(message);
+    if (typeof message !== 'string') return;
+    if (envelope.namespace === 'config') sinks.setRobotConfigError(message);
+    else sinks.setError(message);
     return;
   }
 
@@ -186,6 +204,21 @@ export function applyMessage(envelope: Envelope, sinks: MessageSinks): void {
     case 'layout/saved': {
       const saved = parseSavedLayout(envelope.payload);
       if (saved) sinks.setSavedLayout(saved);
+      break;
+    }
+    case 'config/list': {
+      const list = parseConfigList(envelope.payload);
+      if (list) sinks.setRobotConfigs(list);
+      break;
+    }
+    case 'config/data': {
+      const record = parseConfigRecord(envelope.payload);
+      if (record) sinks.setLoadedRobotConfig(record);
+      break;
+    }
+    case 'config/saved': {
+      const saved = parseSavedConfig(envelope.payload);
+      if (saved) sinks.setSavedRobotConfig(saved);
       break;
     }
     case 'sim/pose': {

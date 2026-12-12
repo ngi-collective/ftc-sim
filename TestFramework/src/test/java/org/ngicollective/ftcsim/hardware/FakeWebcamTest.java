@@ -6,8 +6,11 @@ import org.ngicollective.ftcsim.camera.SyntheticFrame;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -142,5 +145,139 @@ class FakeWebcamTest {
 
         assertEquals(1, timestamps.size(),
                 "attaching a listener should not flush a second of unrendered frames");
+    }
+
+    /** An executor that holds every task until the test runs it: a render thread, by hand. */
+    private static final class HeldExecutor implements Executor {
+
+        private final List<Runnable> held = new ArrayList<>();
+
+        @Override
+        public void execute(Runnable task) {
+            held.add(task);
+        }
+
+        void runAll() {
+            List<Runnable> now = new ArrayList<>(held);
+            held.clear();
+            for (Runnable task : now) {
+                task.run();
+            }
+        }
+    }
+
+    @Test
+    void aRealTimeCameraRendersOnlyTheNewestFrameOfALongCycle() {
+        // The spiral this prevents: a cycle that ran 200 ms late, at a multiplier of 4, owes 24
+        // frames at 30 fps. Rendering all of them is seconds of work that makes the next cycle
+        // later still. A real camera whose reader fell behind hands over its newest buffer only.
+        CountingSource source = new CountingSource();
+        FakeHardwareMap hardware = mapWithCamera(source, 30.0);
+        FakeWebcam webcam = hardware.webcam("Webcam 1");
+        List<Long> timestamps = new ArrayList<>();
+        webcam.setFrameListener(timestamps::add);
+        HeldExecutor renderThread = new HeldExecutor();
+        webcam.setFrameExecutor(renderThread);
+        webcam.state().setStreaming(true);
+
+        hardware.advance(0.2 * 4);
+        renderThread.runAll();
+
+        assertEquals(1, timestamps.size(), "one long cycle should render one frame, not 24");
+        assertEquals(1, webcam.state().framesDelivered());
+        assertEquals(23, webcam.state().framesSkipped());
+        assertEquals(800_000_000L, timestamps.get(0), 1_000L,
+                "the frame rendered is the newest, stamped at the end of the cycle");
+    }
+
+    @Test
+    void aRealTimeCameraSkipsFramesThatComeDueWhileOneIsStillRendering() {
+        // Ticks keep coming while a slow frame renders. Queuing a render per tick would build a
+        // backlog the render thread never clears; the frames are skipped instead.
+        CountingSource source = new CountingSource();
+        FakeHardwareMap hardware = mapWithCamera(source, 30.0);
+        FakeWebcam webcam = hardware.webcam("Webcam 1");
+        List<Long> timestamps = new ArrayList<>();
+        webcam.setFrameListener(timestamps::add);
+        HeldExecutor renderThread = new HeldExecutor();
+        webcam.setFrameExecutor(renderThread);
+        webcam.state().setStreaming(true);
+
+        for (int tick = 0; tick < 50; tick++) {
+            hardware.advance(0.02);
+        }
+        assertEquals(1, renderThread.held.size(), "only one render may be in flight");
+        renderThread.runAll();
+        assertEquals(1, timestamps.size());
+
+        hardware.advance(1.0 / 30.0);
+        renderThread.runAll();
+        assertEquals(2, timestamps.size(), "once the render finishes, the next due frame goes");
+        FakeHardwareMap inLine = mapWithCamera(new CountingSource(), 30.0);
+        inLine.webcam("Webcam 1").setFrameListener(timestamp -> { });
+        inLine.webcam("Webcam 1").state().setStreaming(true);
+        for (int tick = 0; tick < 50; tick++) {
+            inLine.advance(0.02);
+        }
+        inLine.advance(1.0 / 30.0);
+        assertEquals(inLine.webcam("Webcam 1").state().framesDelivered(),
+                webcam.state().framesDelivered() + webcam.state().framesSkipped(),
+                "every frame the clock owed is either delivered or counted as skipped");
+    }
+
+    @Test
+    void aRealTimeFrameShowsTheWorldAsItWasWhenTheFrameCameDue() {
+        // The render runs later, on another thread, while the tick moves the robot on. The frame
+        // has to show the pose its timestamp claims, not wherever the robot got to since.
+        List<Object> pinnedAtDue = new ArrayList<>();
+        List<Object> drawnFrom = new ArrayList<>();
+        final Object[] live = {"pose at the due instant"};
+        FrameSource source = new FrameSource() {
+            @Override
+            public void render(SyntheticFrame frame) {
+                drawnFrom.add(live[0]);
+            }
+
+            @Override
+            public FrameSource frozen() {
+                final Object pinned = live[0];
+                pinnedAtDue.add(pinned);
+                return frame -> drawnFrom.add(pinned);
+            }
+        };
+        FakeHardwareMap hardware = mapWithCamera(source, 30.0);
+        FakeWebcam webcam = hardware.webcam("Webcam 1");
+        webcam.setFrameListener(timestamp -> webcam.renderFrame(new SyntheticFrame(4, 4)));
+        HeldExecutor renderThread = new HeldExecutor();
+        webcam.setFrameExecutor(renderThread);
+        webcam.state().setStreaming(true);
+
+        hardware.advance(1.0 / 30.0);
+        live[0] = "pose a tick later";
+        renderThread.runAll();
+
+        assertEquals(List.of("pose at the due instant"), drawnFrom);
+        assertEquals(1, pinnedAtDue.size());
+    }
+
+    @Test
+    void aPipelineThatThrowsOnTheRenderThreadStillFailsTheRun() {
+        CountingSource source = new CountingSource();
+        FakeHardwareMap hardware = mapWithCamera(source, 30.0);
+        FakeWebcam webcam = hardware.webcam("Webcam 1");
+        IllegalStateException broken = new IllegalStateException("pipeline exploded");
+        webcam.setFrameListener(timestamp -> {
+            throw broken;
+        });
+        HeldExecutor renderThread = new HeldExecutor();
+        webcam.setFrameExecutor(renderThread);
+        webcam.state().setStreaming(true);
+
+        hardware.advance(1.0 / 30.0);
+        renderThread.runAll();
+
+        IllegalStateException thrown =
+                assertThrows(IllegalStateException.class, () -> hardware.advance(0.02));
+        assertSame(broken, thrown);
     }
 }

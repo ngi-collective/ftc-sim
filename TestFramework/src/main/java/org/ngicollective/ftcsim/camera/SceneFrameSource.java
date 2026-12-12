@@ -64,6 +64,18 @@ public final class SceneFrameSource implements FrameSource {
         this.camera = camera;
     }
 
+    /** The scene, the camera and the robot's pose as they are now, fixed. */
+    @Override
+    public FrameSource frozen() {
+        final Pose2d pose = robotPose.pose();
+        return new SceneFrameSource(scene, camera, new PoseSource() {
+            @Override
+            public Pose2d pose() {
+                return pose;
+            }
+        });
+    }
+
     @Override
     public void render(SyntheticFrame frame) {
         SimulatedCamera current = camera;

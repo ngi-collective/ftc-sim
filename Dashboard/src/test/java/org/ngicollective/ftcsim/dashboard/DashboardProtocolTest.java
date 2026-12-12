@@ -476,6 +476,64 @@ class DashboardProtocolTest {
                 payloadOf(replies.broadcast.get(0)).getAsJsonArray("layouts"));
     }
 
+    // Robot configs, as the config builder saves them.
+
+    @TempDir
+    Path robotConfigDirectory;
+
+    private void receiveConfig(String message) {
+        new DashboardProtocol(backend, new LayoutStore(layoutDirectory),
+                new RobotConfigStore(robotConfigDirectory), null).receive(message, replies);
+    }
+
+    private static String exampleRobot() throws Exception {
+        return new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get("..", "TeamCode", "robot-config", "example.json")),
+                java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** The builder saves, is told where, and every browser's list learns the new name. */
+    @Test
+    void configSaveTellsTheSaverThePathAndEveryoneTheListThenLoadsItBack() throws Exception {
+        String robot = exampleRobot();
+        receiveConfig("{\"namespace\":\"config\",\"type\":\"save\",\"payload\":"
+                + "{\"name\":\"comp\",\"config\":" + robot + "}}");
+
+        assertEquals(Collections.singletonList("config/saved"), routes(replies.replied));
+        assertTrue(payloadOf(replies.replied.get(0)).get("path").getAsString()
+                .endsWith("comp.json"));
+        assertEquals(Collections.singletonList("config/list"), routes(replies.broadcast));
+        assertEquals(new JsonParser().parse("[\"comp\"]"),
+                payloadOf(replies.broadcast.get(0)).getAsJsonArray("configs"));
+        replies.forget();
+
+        receiveConfig("{\"namespace\":\"config\",\"type\":\"load\",\"payload\":{\"name\":\"comp\"}}");
+
+        assertEquals(Collections.singletonList("config/data"), routes(replies.replied));
+        assertEquals(new JsonParser().parse(robot),
+                payloadOf(replies.replied.get(0)).get("config"));
+    }
+
+    /** A robot the loader refuses is answered on the config namespace, and nothing is written. */
+    @Test
+    void configSaveOfARobotThatWouldNotLoadIsAConfigErrorAndWritesNothing() {
+        receiveConfig("{\"namespace\":\"config\",\"type\":\"save\",\"payload\":"
+                + "{\"name\":\"comp\",\"config\":{\"version\":1,\"name\":\"x\"}}}");
+
+        assertEquals(Collections.singletonList("config/error"), routes(replies.replied));
+        assertTrue(replies.broadcast.isEmpty());
+        assertFalse(java.nio.file.Files.exists(robotConfigDirectory.resolve("comp.json")));
+    }
+
+    @Test
+    void configListNamesTheDirectorySoTheBuilderCanSayWhatToCommit() {
+        receiveConfig("{\"namespace\":\"config\",\"type\":\"list\",\"payload\":{}}");
+
+        assertEquals(Collections.singletonList("config/list"), routes(replies.replied));
+        assertEquals(robotConfigDirectory.toAbsolutePath().normalize().toString(),
+                payloadOf(replies.replied.get(0)).get("directory").getAsString());
+    }
+
     // Errors. Every one of these used to be a dropped request or a closed connection.
 
     /**

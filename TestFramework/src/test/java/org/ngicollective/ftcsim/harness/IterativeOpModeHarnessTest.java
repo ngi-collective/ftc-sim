@@ -1,8 +1,14 @@
 package org.ngicollective.ftcsim.harness;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.ngicollective.ftcsim.hardware.FakeHardwareMap;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,6 +25,32 @@ class IterativeOpModeHarnessTest {
         hardware.motor("drive").state().setMaxTicksPerSecond(1000.0);
         opMode = new SampleIterativeOpMode();
         harness = OpModeHarness.forIterative(opMode, hardware);
+    }
+
+    private final List<OpMode> stopped = new ArrayList<>();
+    private final OpModeHarness.StopListener stopListener = stopped::add;
+
+    @AfterEach
+    void removeStopListener() {
+        OpModeHarness.removeStopListener(stopListener);
+    }
+
+    @Test
+    void tellsStopListenersExactlyOnceHoweverTheRunEnds() {
+        OpModeHarness.addStopListener(stopListener);
+        harness.init();
+        harness.pressStart();
+
+        // A run the dashboard drops after a throw in loop(): nobody calls stop(), only finish().
+        harness.finish();
+        assertEquals(1, stopped.size());
+        assertTrue(harness.isFinishNotified());
+
+        // A later stop(), or a second finish(), is the same run ending, not another one.
+        harness.stop();
+        harness.finish();
+        assertEquals(1, stopped.size());
+        assertEquals(opMode, stopped.get(0));
     }
 
     @Test
