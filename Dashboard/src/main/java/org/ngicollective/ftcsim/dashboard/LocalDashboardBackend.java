@@ -67,6 +67,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -83,9 +85,12 @@ import java.util.function.Consumer;
  *
  * <p>Simulated time is not nailed to the wall clock. The ticker fires on a fixed wall-clock period,
  * because that is what keeps the socket's traffic bounded, but how much simulated time each firing
- * hands to the hardware is a session setting: scaled by a multiplier, withheld entirely while
- * paused, and released one cycle at a time by a step. Slowing the robot down by sleeping longer
- * between ticks would have starved every other message instead.</p>
+ * hands to the hardware is the wall-clock time that really passed since the last one, scaled by a
+ * multiplier, withheld entirely while paused, and released one cycle at a time by a step. Slowing
+ * the robot down by sleeping longer between ticks would have starved every other message instead;
+ * and handing over a fixed 20 ms per firing, as this once did, made the robot drive in slow motion
+ * whenever the cycles ran late (62% of real speed, measured, on the first vision run of a cold
+ * JVM).</p>
  *
  * <p>Both the cycle and the clock it stamps frames with come from a {@link TickSource}, which
  * production takes from the machine and a test supplies itself. {@link TickSource} says why that
@@ -125,6 +130,20 @@ public class LocalDashboardBackend implements DashboardBackend {
      */
     private static final double MIN_MULTIPLIER = 0.1;
     private static final double MAX_MULTIPLIER = 8.0;
+
+    /**
+     * The most wall-clock time one control cycle may account for, however late it ran.
+     *
+     * <p>A cycle hands the hardware the time that really passed since the last one, so a session
+     * that falls behind &mdash; a cold JIT, a vision OpMode, a loaded machine &mdash; still drives
+     * the robot at its real speed instead of in slow motion. The bound is for the stalls that are
+     * not lateness: a GC pause, a laptop lid, a debugger. Releasing those whole would teleport the
+     * robot, and a cycle that can be asked to simulate ever more time per firing is how a slow
+     * simulation turns into one that never catches up: a camera owes a frame for every 33 ms
+     * handed over, so a long cycle renders several, which makes the next cycle longer still.
+     * Three cycles' worth rides out an ordinary hiccup and no more.</p>
+     */
+    static final long MAX_CYCLE_MILLIS = TICK_MILLIS * 3;
 
     /**
      * Faults already reported, so a permanent one is said once instead of fifty times a second.
@@ -309,6 +328,34 @@ public class LocalDashboardBackend implements DashboardBackend {
         void start(Runnable cycle);
 
         /**
+         * How much wall-clock time the cycle now running stands for, in seconds.
+         *
+         * <p>Read once per cycle, from the cycle itself. A source that is not tied to a machine
+         * clock keeps the default &mdash; exactly one {@link #TICK_MILLIS}, which is what makes
+         * "n cycles at multiplier m" arithmetic a test can assert. {@link RealTime} answers with
+         * what actually elapsed, because a cycle that ran late has a longer stretch of the
+         * driver's time to account for, and pretending otherwise is a robot that drives slower
+         * whenever the simulation does.</p>
+         */
+        default double cycleSeconds() {
+            return TICK_MILLIS / 1000.0;
+        }
+
+        /**
+         * Where a camera renders its frames, or {@code null} to render them in the cycle.
+         *
+         * <p>{@code null} by default, which keeps a test's vision exactly repeatable: every frame
+         * the simulated clock owes is drawn before a hand-pumped cycle returns.
+         * {@link RealTime} answers with a thread of its own, because a frame costs real time
+         * &mdash; ~200 ms each on a cold JVM, measured &mdash; and spent on the ticker it made the
+         * cycles late, the late cycles owe more frames, and the robot crawled behind its camera at
+         * 14 cycles a second. See {@link FakeWebcam#setFrameExecutor}.</p>
+         */
+        default Executor frameExecutor() {
+            return null;
+        }
+
+        /**
          * The wall clock outbound frames are stamped with.
          *
          * <p>Read from a running OpMode's own thread as well as from the cycle, so an
@@ -334,7 +381,20 @@ public class LocalDashboardBackend implements DashboardBackend {
     }
 
     /** Production's source: the daemon ticker, the machine clock, the SDK's throttle left alone. */
-    private static final class RealTime implements TickSource {
+    static final class RealTime implements TickSource {
+
+        /** When the last cycle began, or zero before the first; only the ticker thread touches it. */
+        private long lastCycleNanos;
+
+        /** What {@link #cycleSeconds()} answers for the cycle now running. */
+        private double cycleSeconds = TICK_MILLIS / 1000.0;
+
+        /** The cameras' render thread; one, because a session streams one camera to its OpMode. */
+        private final ExecutorService frames = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "dashboard-camera");
+            thread.setDaemon(true);
+            return thread;
+        });
 
         private final ScheduledExecutorService ticker =
                 Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -358,12 +418,58 @@ public class LocalDashboardBackend implements DashboardBackend {
         public void start(Runnable cycle) {
             Runnable guarded = () -> {
                 try {
+                    long now = System.nanoTime();
+                    if (isCatchUp(now)) {
+                        return;
+                    }
+                    cycleSeconds = measure(now);
                     cycle.run();
                 } catch (Throwable e) {
                     reportFault("control cycle", e);
                 }
             };
             ticker.scheduleAtFixedRate(guarded, TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
+        }
+
+        /**
+         * The wall time since the previous cycle began, bounded by {@link #MAX_CYCLE_MILLIS}.
+         *
+         * <p>{@code scheduleAtFixedRate} fires a late cycle's successors back to back to catch up,
+         * so the late one is long and the ones after it are short, and the sum is the wall clock
+         * either way. That sum, rather than a count of firings, is what the robot is moved by.</p>
+         */
+        double measure(long nowNanos) {
+            long elapsed = lastCycleNanos == 0
+                    ? TimeUnit.MILLISECONDS.toNanos(TICK_MILLIS)
+                    : nowNanos - lastCycleNanos;
+            lastCycleNanos = nowNanos;
+            long bounded = Math.max(0L,
+                    Math.min(elapsed, TimeUnit.MILLISECONDS.toNanos(MAX_CYCLE_MILLIS)));
+            return bounded / 1e9;
+        }
+
+        /**
+         * Whether this firing is only {@code scheduleAtFixedRate} replaying a period it missed.
+         *
+         * <p>After a run of slow cycles &mdash; a cold JIT rendering its first camera frames
+         * &mdash; the executor fires every missed period back to back, measured at over a thousand
+         * cycles in a second, each one running the OpMode and broadcasting a pose. The time those
+         * periods stood for is already in the late cycle's {@link #measure}, so the replays add
+         * nothing but a flood on the socket; they are dropped.</p>
+         */
+        boolean isCatchUp(long nowNanos) {
+            return lastCycleNanos != 0
+                    && nowNanos - lastCycleNanos < TimeUnit.MILLISECONDS.toNanos(TICK_MILLIS) / 2;
+        }
+
+        @Override
+        public double cycleSeconds() {
+            return cycleSeconds;
+        }
+
+        @Override
+        public Executor frameExecutor() {
+            return frames;
         }
 
         @Override
@@ -379,6 +485,7 @@ public class LocalDashboardBackend implements DashboardBackend {
         @Override
         public void stop() {
             ticker.shutdownNow();
+            frames.shutdownNow();
         }
     }
 
@@ -409,6 +516,11 @@ public class LocalDashboardBackend implements DashboardBackend {
         hardware = robot.create();
         if (standing != null && hardware.drive() != null) {
             hardware.drive().setPose(standing);
+        }
+        for (FakeDevice<?> device : hardware.devices().values()) {
+            if (device instanceof FakeWebcam) {
+                ((FakeWebcam) device).setFrameExecutor(time.frameExecutor());
+            }
         }
         // Before any override is applied, while the camera is still aimed the way the robot's
         // configuration file just said to aim it: this is the reading "unsaved" is measured
@@ -977,12 +1089,38 @@ public class LocalDashboardBackend implements DashboardBackend {
                 failure = describe(e);
             }
         } else {
-            ((IterativeOpModeHarness) harness).stop();
+            try {
+                ((IterativeOpModeHarness) harness).stop();
+            } catch (RuntimeException | Error e) {
+                failure = describe(e);
+            }
         }
-        harness = null;
-        running = null;
+        dropHarnessLocked();
         restLocked();
         setStatusLocked(new OpModeStatus(null, OpModeStatus.State.STOPPED, failure));
+    }
+
+    /**
+     * The one way a run's harness is let go, whichever path ended the run: STOP, a new INIT, a
+     * linear OpMode returning, or an OpMode throwing out of a tick.
+     *
+     * <p>It sends the post-stop notification the SDK's {@code OpModeManagerImpl} sends, which is
+     * what closes a VisionPortal the OpMode left open and frees its LiveView container. The harness
+     * sends it at most once, so a path that already did (an iterative {@code stop()}, a linear
+     * thread unwinding) is not notified twice.</p>
+     */
+    private void dropHarnessLocked() {
+        OpModeHarness ending = harness;
+        harness = null;
+        running = null;
+        if (ending == null) {
+            return;
+        }
+        try {
+            ending.finish();
+        } catch (RuntimeException | Error e) {
+            reportFault("post-stop notification", e);
+        }
     }
 
     private void setStatusLocked(OpModeStatus next) {
@@ -1425,11 +1563,16 @@ public class LocalDashboardBackend implements DashboardBackend {
             // answerable: pose and device state keep flowing, an override still lands, and a queued
             // step lets exactly one cycle through.
             boolean advancing = !paused;
+            boolean stepping = false;
             if (paused && pendingSteps > 0) {
                 pendingSteps--;
                 advancing = true;
+                stepping = true;
             }
-            double elapsed = TICK_MILLIS / 1000.0 * multiplier;
+            // Running, a cycle hands over the time that really passed, so the robot's speed does
+            // not depend on how promptly the cycles fire. A step stays exactly one control cycle:
+            // it is a unit someone asked for, and how long they took to ask is not part of it.
+            double elapsed = (stepping ? TICK_MILLIS / 1000.0 : time.cycleSeconds()) * multiplier;
 
             if (harness == null) {
                 // An idle robot is still a robot: time passes, so a teleport settles and a motor
@@ -1481,8 +1624,19 @@ public class LocalDashboardBackend implements DashboardBackend {
      * thrown out of.
      */
     private void endRunLocked(String failure) {
-        harness = null;
-        running = null;
+        // A tick can fail (a camera pipeline, say) while a linear OpMode's thread is still in its
+        // loop. Stop it before reporting STOPPED, or it keeps running beside the next OpMode.
+        if (harness instanceof LinearOpModeHarness && !((LinearOpModeHarness) harness).isFinished()) {
+            LinearOpModeHarness linear = (LinearOpModeHarness) harness;
+            linear.pressStop();
+            try {
+                linear.awaitCompletion(2000);
+            } catch (RuntimeException | Error e) {
+                // The failure that ended the run is the one worth reporting.
+                reportFault("stopping after a failed tick", e);
+            }
+        }
+        dropHarnessLocked();
         restLocked();
         setStatusLocked(new OpModeStatus(null, OpModeStatus.State.STOPPED, failure));
     }

@@ -64,7 +64,11 @@ public class IterativeOpModeHarness extends OpModeHarness {
     /** Calls the OpMode's {@code stop()} after flagging the stop request. */
     public void stop() {
         pressStop();
-        opMode.stop();
+        try {
+            opMode.stop();
+        } finally {
+            finish();
+        }
     }
 
     /** Sets the start flag and calls the OpMode's {@code start()}. */

@@ -58,6 +58,10 @@ function recorder() {
     setSimScenarios: record('setSimScenarios'),
     setCameraMount: record('setCameraMount'),
     setSavedCameraMount: record('setSavedCameraMount'),
+    setRobotConfigs: record('setRobotConfigs'),
+    setLoadedRobotConfig: record('setLoadedRobotConfig'),
+    setSavedRobotConfig: record('setSavedRobotConfig'),
+    setRobotConfigError: record('setRobotConfigError'),
     pose: { publish: record('publish'), commit: record('commit') },
     bodies: record('bodies'),
   };
@@ -178,6 +182,33 @@ describe('applyMessage', () => {
     expect(calls.setStatus).toEqual([opModeStatusFrame.payload]);
     expect(calls.commit).toEqual([simPoseFrame.payload]);
     expect(calls.publish).toEqual([simPoseFrame.payload]);
+  });
+
+  it('routes config frames to the builder, and config errors to the builder rather than the strip', () => {
+    const { calls, sinks } = recorder();
+    applyMessage(frame('config', 'list', { configs: ['example', 7], directory: '/r' }), sinks);
+    applyMessage(frame('config', 'data', { name: 'example', config: { version: 1 } }), sinks);
+    applyMessage(frame('config', 'data', { name: 'example', config: 'nope' }), sinks);
+    applyMessage(frame('config', 'saved', { name: 'example', path: '/r/example.json' }), sinks);
+    applyMessage(frame('config', 'error', { message: 'motors declares no motors' }), sinks);
+    expect(calls.setRobotConfigs).toEqual([{ configs: ['example'], directory: '/r', setup: null }]);
+    expect(calls.setLoadedRobotConfig).toEqual([{ name: 'example', config: { version: 1 } }]);
+    expect(calls.setSavedRobotConfig).toEqual([{ name: 'example', path: '/r/example.json' }]);
+    expect(calls.setRobotConfigError).toEqual(['motors declares no motors']);
+    expect(calls.setError).toBeUndefined();
+  });
+
+  it('carries the robot config wait that routes startup, and reads anything malformed as no wait', () => {
+    const { calls, sinks } = recorder();
+    const setup = { name: 'example', problem: 'no robot configuration at /r/example.json' };
+    applyMessage(frame('config', 'list', { configs: [], directory: '/r', setup }), sinks);
+    applyMessage(frame('config', 'list', { configs: ['example'], directory: '/r', setup: null }), sinks);
+    applyMessage(frame('config', 'list', { configs: [], directory: '/r', setup: { name: 7 } }), sinks);
+    expect(calls.setRobotConfigs).toEqual([
+      { configs: [], directory: '/r', setup },
+      { configs: ['example'], directory: '/r', setup: null },
+      { configs: [], directory: '/r', setup: null },
+    ]);
   });
 
   it('validates layout frames, which come off disk, and skips the bad ones', () => {

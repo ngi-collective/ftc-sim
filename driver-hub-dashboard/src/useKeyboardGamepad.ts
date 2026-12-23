@@ -5,8 +5,15 @@ import { NEUTRAL_GAMEPAD, type GamepadState } from './protocol';
  * Keyboard stand-in for gamepad1, when the user has asked for one.
  *
  * <p>Held keys, not key events: an OpMode polls stick positions every loop, so what matters is
- * which keys are down right now. State is pushed on a fixed interval rather than on every keydown,
- * which keeps the socket quiet and matches how a real gamepad is sampled.</p>
+ * which keys are down right now. That state goes out the moment it changes &mdash; a key going
+ * down or coming up &mdash; and again on a fixed interval as a heartbeat while any key is held.
+ * Waiting for the interval alone added up to 50 ms between pressing W and the robot hearing about
+ * it, on top of the control cycle; an autorepeating key that changes nothing sends nothing.</p>
+ *
+ * <p>With nothing held the heartbeat is silent: letting go already sent its one neutral frame.
+ * A heartbeat of neutral input from an idle tab overwrote {@code gamepad1} every 50 ms for whoever
+ * else was driving &mdash; another tab, a real pad, a script &mdash; so their stick presses were
+ * dropped for seconds at a time.</p>
  *
  * <p>Switched off, this hook is silent in both directions: no key is captured, and nothing is sent
  * on the gamepad namespace. That matters beyond the local page &mdash; every connected dashboard
@@ -52,6 +59,13 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
+/** The gamepad a set of held keys amounts to. Exported for its test. */
+export function keyboardState(held: Iterable<string>): GamepadState {
+  const state: GamepadState = { ...NEUTRAL_GAMEPAD };
+  for (const code of held) KEY_MAP[code]?.(state, true);
+  return state;
+}
+
 export function useKeyboardGamepad(
   send: (state: GamepadState) => void,
   enabled: boolean,
@@ -59,30 +73,6 @@ export function useKeyboardGamepad(
   const held = useRef(new Set<string>());
   const wasEnabled = useRef(false);
   const [snapshot, setSnapshot] = useState<GamepadState>({ ...NEUTRAL_GAMEPAD });
-
-  useEffect(() => {
-    if (!enabled) return;
-
-    const down = (event: KeyboardEvent) => {
-      if (!KEY_MAP[event.code] || isTyping(event.target)) return;
-      event.preventDefault();
-      held.current.add(event.code);
-    };
-    const up = (event: KeyboardEvent) => {
-      held.current.delete(event.code);
-    };
-    // Losing focus with a key down would otherwise leave the robot driving forever.
-    const blur = () => held.current.clear();
-
-    window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
-    window.addEventListener('blur', blur);
-    return () => {
-      window.removeEventListener('keydown', down);
-      window.removeEventListener('keyup', up);
-      window.removeEventListener('blur', blur);
-    };
-  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) {
@@ -96,13 +86,44 @@ export function useKeyboardGamepad(
     }
 
     wasEnabled.current = true;
-    const timer = setInterval(() => {
-      const state: GamepadState = { ...NEUTRAL_GAMEPAD };
-      for (const code of held.current) KEY_MAP[code]?.(state, true);
+    const push = () => {
+      const state = keyboardState(held.current);
       setSnapshot(state);
       send(state);
+    };
+
+    const down = (event: KeyboardEvent) => {
+      if (!KEY_MAP[event.code] || isTyping(event.target)) return;
+      event.preventDefault();
+      // Autorepeat fires keydown for a key already held; that is not a change worth a message.
+      if (held.current.has(event.code)) return;
+      held.current.add(event.code);
+      push();
+    };
+    const up = (event: KeyboardEvent) => {
+      if (held.current.delete(event.code)) push();
+    };
+    // Losing focus with a key down would otherwise leave the robot driving forever.
+    const blur = () => {
+      if (held.current.size === 0) return;
+      held.current.clear();
+      push();
+    };
+
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    // The heartbeat re-sends held keys, e.g. to a simulation that restarted mid-press. A neutral
+    // heartbeat would only fight other drivers; see the class comment.
+    const timer = setInterval(() => {
+      if (held.current.size > 0) push();
     }, SAMPLE_INTERVAL_MS);
-    return () => clearInterval(timer);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+      clearInterval(timer);
+    };
   }, [enabled, send]);
 
   return snapshot;

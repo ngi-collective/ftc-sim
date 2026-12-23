@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BEHAVIORS,
   type Alliance,
@@ -11,6 +11,8 @@ import {
   type TelemetryFrame,
 } from './protocol';
 import { CameraView } from './camera/CameraView';
+import { ConfigBuilder } from './config/ConfigBuilder';
+import { VIEWS, followSetup, parseRoute, routePath, type Route } from './route';
 import { View3D } from './scene/View3D';
 import { SIM_MULTIPLIERS, useSettings } from './settings';
 import {
@@ -29,13 +31,13 @@ import { KEYBOARD_HELP, KEYBOARD_OFF, useKeyboardGamepad } from './useKeyboardGa
 import { describePads, useHardwareGamepads } from './useHardwareGamepads';
 import { useUnsavedGuard } from './useUnsavedGuard';
 
-type View = 'scene' | 'console' | 'camera';
-
 // Three ways to watch the same session. "scene" draws the robot in 3D — devices where the team says
 // they sit on the chassis, spinning at the rate the encoders report. "console" is telemetry-first:
 // a dark monospace panel with OpMode controls in a thin top bar and devices in a side rail.
 // "camera" is what the robot's own camera sees, which is the only one of the three that shows the
-// world as the vision code receives it.
+// world as the vision code receives it. "config" is the robot config builder, which edits the
+// robot description the next INIT is built from. It is a page rather than a panel, so it has an
+// address of its own (/config, /config/<name>) and can be opened directly.
 export function App() {
   const dashboard = useDashboard();
   const { settings, update: updateSettings } = useSettings();
@@ -51,11 +53,33 @@ export function App() {
   const inputCaption =
     describePads(hardware.pads) ?? (settings.keyboardGamepad ? KEYBOARD_HELP : KEYBOARD_OFF);
   const [selected, setSelected] = useState('');
-  const [view, setView] = useState<View>('scene');
+  const [configDirty, setConfigDirty] = useState(false);
+  const [route, navigate] = useRoute(
+    () => !configDirty || window.confirm('This robot config has unsaved changes. Discard them?'),
+  );
+  const view = route.view;
+  const openConfig = useCallback(
+    (configName: string | null) => navigate({ view: 'config', configName }),
+    [navigate],
+  );
+
+  // No robot config on the server: open on the builder, and leave it for the start screen once a
+  // save has given the server a robot. Replacing rather than pushing, so the back button does not
+  // walk into a page the server has since moved past. See followSetup.
+  const setup = dashboard.robotConfigs?.setup;
+  const lastSetup = useRef<typeof setup>(undefined);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  useEffect(() => {
+    const next = followSetup(routeRef.current, lastSetup.current, setup);
+    lastSetup.current = setup;
+    if (next) navigate(next, { replace: true });
+  }, [setup, navigate]);
 
   // A camera aimed by hand and not yet saved exists only in this session. Reloading the page to
-  // see whether the stream looks better is exactly the reflex that would throw it away.
-  useUnsavedGuard(dashboard.cameraMount?.unsaved ?? false);
+  // see whether the stream looks better is exactly the reflex that would throw it away. An edited
+  // robot config that has not been saved is the same kind of loss.
+  useUnsavedGuard((dashboard.cameraMount?.unsaved ?? false) || configDirty);
 
   useEffect(() => {
     if (!selected && dashboard.opModes.length > 0) {
@@ -96,11 +120,23 @@ export function App() {
       <div style={topBar}>
         {/* Not "Driver Hub": that is REV's hardware, and this is the dashboard. */}
         <strong style={{ color: '#7CFC00' }}>Hub Dashboard</strong>
-        {(['scene', 'console', 'camera'] as const).map((candidate) => (
+        {VIEWS.map((candidate) => (
           <button
             key={candidate}
             style={view === candidate ? activeChip : chip}
-            onClick={() => setView(candidate)}
+            onClick={() => {
+              // Leaving the builder unmounts it, and its edits with it.
+              if (
+                view === 'config' &&
+                candidate !== 'config' &&
+                configDirty &&
+                !window.confirm('This robot config has unsaved changes. Discard them?')
+              ) {
+                return;
+              }
+              if (candidate !== view) navigate({ view: candidate, configName: null });
+            }}
+            title={candidate === 'config' ? 'Create or edit the robot\'s hardware configuration.' : undefined}
           >
             {candidate}
           </button>
@@ -231,8 +267,67 @@ export function App() {
         />
       )}
       {view === 'camera' && <CameraView stream={dashboard.cameraStream} pose={dashboard.pose} />}
+      {view === 'config' && (
+        <ConfigBuilder
+          connected={dashboard.connected}
+          configs={dashboard.robotConfigs}
+          loaded={dashboard.loadedRobotConfig}
+          saved={dashboard.savedRobotConfig}
+          error={dashboard.robotConfigError}
+          configName={route.configName}
+          setup={setup ?? null}
+          onOpen={openConfig}
+          onLoad={dashboard.loadRobotConfig}
+          onSave={dashboard.saveRobotConfig}
+          onDirtyChange={setConfigDirty}
+        />
+      )}
     </div>
   );
+}
+
+/**
+ * The route in the address bar, and a way to change it.
+ *
+ * <p>Pushed onto history, so the back button walks the tabs a person visited. Read again on
+ * {@code popstate}, so back and forward land where they say they do. The query string is kept,
+ * because {@code ?probe} lives there.</p>
+ *
+ * <p>{@code mayLeave} is asked before back or forward changes the route; {@code beforeunload}
+ * does not fire for a same-document history move. Declined, the address bar is put back.</p>
+ */
+export function useRoute(
+  mayLeave: () => boolean = () => true,
+): [Route, (next: Route, options?: { replace?: boolean }) => void] {
+  const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
+  const current = useRef(route);
+  current.current = route;
+  const guard = useRef(mayLeave);
+  guard.current = mayLeave;
+  useEffect(() => {
+    const follow = () => {
+      const next = parseRoute(window.location.pathname);
+      if (routePath(next) === routePath(current.current)) return;
+      if (!guard.current()) {
+        // The browser has already moved; push the page back. shortcut: adds a history entry
+        // rather than undoing the move, since popstate does not say which way it went.
+        window.history.pushState(null, '', routePath(current.current) + window.location.search);
+        return;
+      }
+      setRoute(next);
+    };
+    window.addEventListener('popstate', follow);
+    return () => window.removeEventListener('popstate', follow);
+  }, []);
+  const navigate = useCallback((next: Route, options?: { replace?: boolean }) => {
+    const path = routePath(next);
+    if (path !== window.location.pathname) {
+      if (options?.replace) window.history.replaceState(null, '', path + window.location.search);
+      else window.history.pushState(null, '', path + window.location.search);
+    }
+    setRoute(next);
+  }, []);
+  return [route, navigate];
 }
 
 /**

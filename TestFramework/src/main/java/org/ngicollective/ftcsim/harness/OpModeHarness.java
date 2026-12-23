@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Drives a real, unmodified OpMode on a plain JVM: no robot, no Android emulator, no Robolectric.
@@ -38,6 +39,64 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * those OpModes on the emulator target instead.</p>
  */
 public abstract class OpModeHarness {
+
+    /**
+     * Told when any harnessed OpMode has finished, after it has stopped running.
+     *
+     * <p>The SDK's {@code OpModeManagerImpl} calls {@code onOpModePostStop} on its registered
+     * listeners at this point, and {@code VisionPortal} and EasyOpenCV both depend on it: it is how
+     * a portal the OpMode never closed gets its camera closed and its LiveView released. A harness
+     * has no manager, so whatever stands in for one (see {@code PlainJvmVision}) listens here.</p>
+     */
+    public interface StopListener {
+        void onOpModeStopped(OpMode opMode);
+    }
+
+    private static final List<StopListener> STOP_LISTENERS = new CopyOnWriteArrayList<>();
+
+    /** Registers a listener for every harness in the process; see {@link StopListener}. */
+    public static void addStopListener(StopListener listener) {
+        STOP_LISTENERS.add(listener);
+    }
+
+    public static void removeStopListener(StopListener listener) {
+        STOP_LISTENERS.remove(listener);
+    }
+
+    private final AtomicBoolean finished = new AtomicBoolean();
+
+    /**
+     * Tells the stop listeners this harness's OpMode has finished, at most once per harness.
+     *
+     * <p>A run can end several ways &mdash; STOP, a linear OpMode returning or throwing, an
+     * iterative one throwing out of {@code loop()} &mdash; and more than one of them can fire for
+     * the same run. The SDK sends {@code onOpModePostStop} once, so this does too.</p>
+     */
+    protected void notifyStopped() {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
+        for (StopListener listener : STOP_LISTENERS) {
+            listener.onOpModeStopped(opMode);
+        }
+    }
+
+    /**
+     * Marks this run as over and tells the stop listeners, whatever ended it. Safe to call on a
+     * run that has already finished: listeners hear about each run exactly once.
+     *
+     * <p>Whoever owns a harness calls this when it drops one. Without it, an iterative OpMode that
+     * threw out of {@code loop()} never sends the post-stop notification, so a VisionPortal it left
+     * open keeps its camera and its LiveView container until the JVM exits.</p>
+     */
+    public void finish() {
+        notifyStopped();
+    }
+
+    /** Whether {@link #finish()} (or an equivalent end of run) has already told the listeners. */
+    public boolean isFinishNotified() {
+        return finished.get();
+    }
 
     /** Frames kept for inspection; an init loop that spins on telemetry.update() can produce many. */
     public static final int DEFAULT_TELEMETRY_HISTORY = 1000;

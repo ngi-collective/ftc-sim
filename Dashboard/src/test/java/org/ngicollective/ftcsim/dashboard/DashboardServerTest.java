@@ -138,6 +138,18 @@ class DashboardServerTest {
         client.closeBlocking();
     }
 
+    /**
+     * Nagle's algorithm off on every accepted connection. Left on, a client that is also sending
+     * (a browser streaming its gamepad) received sim/pose in pairs every 40 ms instead of one every
+     * 20, measured, which halved the field view's update rate and added a cycle of input lag.
+     */
+    @Test
+    void sendsSmallFramesWithoutNagleDelay() {
+        backend = new LocalDashboardBackend(ROBOT, Collections.<OpModeEntry>emptyList());
+        server = new DashboardServer(backend, new LayoutStore(layoutDirectory), "127.0.0.1", 0);
+        assertTrue(server.isTcpNoDelay(), "accepted sockets would batch small frames");
+    }
+
     @Test
     void refusesToBindTheWildcardAddress() {
         backend = new LocalDashboardBackend(ROBOT, Collections.<OpModeEntry>emptyList());

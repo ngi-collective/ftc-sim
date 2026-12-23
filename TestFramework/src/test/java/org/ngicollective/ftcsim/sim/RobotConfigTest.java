@@ -92,6 +92,42 @@ class RobotConfigTest {
         assertEquals(4, robot.motors().size(), "the rest of the file must read as it always did");
     }
 
+    /**
+     * The Pinpoint exactly as the dashboard's config builder writes one when it is enabled:
+     * {@code defaultPinpoint} in {@code robotConfig.ts}, then edited. If this stops loading, the
+     * builder's "+ add pinpoint" produces a file the simulator refuses.
+     */
+    @Test
+    void aPinpointAsTheConfigBuilderWritesOneLoads() throws IOException {
+        RobotConfig robot = RobotConfig.load(write(",\n  \"pinpoint\": { \"name\": \"odo\","
+                + " \"xPodLeftMetres\": 0.12, \"yPodForwardMetres\": -0.04,"
+                + " \"ticksPerMm\": 13.26291192, \"xPodReversed\": true,"
+                + " \"yPodReversed\": false }"));
+
+        PinpointMount pinpoint = robot.pinpoint();
+        assertEquals("odo", pinpoint.name());
+        assertEquals(0.12, pinpoint.xPodLeftMetres(), 1e-12);
+        assertEquals(-0.04, pinpoint.yPodForwardMetres(), 1e-12);
+        assertEquals(PinpointMount.GOBILDA_SWINGARM_TICKS_PER_MM, pinpoint.ticksPerMm(), 1e-12);
+        assertTrue(pinpoint.xPodReversed());
+        assertFalse(pinpoint.yPodReversed());
+    }
+
+    @Test
+    void aRobotWithoutAPinpointBlockHasNoPinpoint() throws IOException {
+        assertNull(RobotConfig.load(write("")).pinpoint());
+    }
+
+    @Test
+    void aPinpointWithZeroTicksPerMmIsRefused() throws IOException {
+        Path file = write(",\n  \"pinpoint\": { \"name\": \"odo\", \"xPodLeftMetres\": 0.0,"
+                + " \"yPodForwardMetres\": 0.0, \"ticksPerMm\": 0, \"xPodReversed\": false,"
+                + " \"yPodReversed\": false }");
+        IllegalArgumentException refused =
+                assertThrows(IllegalArgumentException.class, () -> RobotConfig.load(file));
+        assertTrue(refused.getMessage().contains("pinpoint.ticksPerMm"), refused.getMessage());
+    }
+
     @Test
     void aRobotWithoutAnIntakeBlockCollectsNothing() throws IOException {
         assertNull(RobotConfig.load(write("")).intakeMouth(),

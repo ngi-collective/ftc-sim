@@ -32,8 +32,7 @@ public final class SurfaceRasteriser {
      *
      * <p>A wall seen exactly edge-on, or the floor from a camera lying on it, projects to a line.
      * The same reasoning as {@link TagRasteriser}: at a fraction of a pixel there is nothing there
-     * to see, and this saves walking a bounding box that can span the whole frame to fill none of
-     * it.</p>
+     * to see, and this saves walking every row of a frame it can span to fill none of it.</p>
      */
     private static final double MIN_AREA_PIXELS = 1.0;
 
@@ -140,8 +139,18 @@ public final class SurfaceRasteriser {
             alongY[i] = winding * (to.y() - from.y());
         }
 
+        int[] span = new int[4];
         for (int y = bounds[1]; y <= bounds[3]; y++) {
-            for (int x = bounds[0]; x <= bounds[2]; x++) {
+            spanOfRow(fromX, fromY, alongX, alongY, y, bounds[0], bounds[2], span);
+            for (int x = span[0]; x <= span[1]; x++) {
+                if (x == span[2] && x <= span[3]) {
+                    for (int whole = x; whole <= span[3]; whole++) {
+                        frame.blend(whole, y, red, green, blue, opacity);
+                    }
+                    drew = true;
+                    x = span[3];
+                    continue;
+                }
                 int corners = cornersInside(fromX, fromY, alongX, alongY, x, y);
                 if (corners == NONE) {
                     continue;
@@ -171,15 +180,56 @@ public final class SurfaceRasteriser {
     }
 
     /**
+     * Which pixels of one row can touch the polygon, and which of those are wholly inside it.
+     *
+     * <p>A surface clipped to the near plane has a bounding box the size of the frame and covers a
+     * fraction of it, so testing every pixel in the box is most of the work a naive fill does.
+     * Each edge is linear in x along a row, so where it lets a pixel in is one division instead.
+     * Every end is then moved a pixel towards leaving the borderline to {@link #cornersInside}:
+     * rounding here can cost an extra test and cannot change what is drawn.</p>
+     *
+     * @param span filled with the first and last pixel that may be touched, then the first and
+     *     last known to be wholly inside; either pair is empty, first past last, if there are none
+     */
+    private static void spanOfRow(double[] fromX, double[] fromY, double[] alongX,
+                                  double[] alongY, int y, int left, int right, int[] span) {
+        double touchedFrom = left;
+        double touchedTo = right;
+        double insideFrom = left;
+        double insideTo = right;
+        for (int i = 0; i < fromX.length; i++) {
+            // On a horizontal line the edge test reads (constant - slope * x >= 0). The constant
+            // differs between the pixel's top and bottom; its left and right are x and x + 1.
+            double slope = alongY[i];
+            double top = alongX[i] * (y - fromY[i]) + slope * fromX[i];
+            double bottom = alongX[i] * (y + 1 - fromY[i]) + slope * fromX[i];
+            double most = Math.max(top, bottom);
+            double least = Math.min(top, bottom);
+            if (slope > 0.0) {
+                touchedTo = Math.min(touchedTo, most / slope + 1.0);
+                insideTo = Math.min(insideTo, least / slope - 2.0);
+            } else if (slope < 0.0) {
+                touchedFrom = Math.max(touchedFrom, most / slope - 2.0);
+                insideFrom = Math.max(insideFrom, least / slope + 1.0);
+            } else if (least < 0.0) {
+                // A horizontal edge with some of this row outside it: no pixel is wholly inside.
+                insideTo = -1.0;
+            }
+        }
+        span[0] = (int) Math.floor(touchedFrom);
+        span[1] = (int) Math.ceil(touchedTo);
+        span[2] = (int) Math.ceil(insideFrom);
+        span[3] = (int) Math.floor(insideTo);
+    }
+
+    /**
      * How much of a pixel's square can be inside the polygon, from its four corners.
      *
-     * <p>Two shortcuts, both exact for a convex shape, and between them they decide most of a
-     * frame without supersampling anything. All four corners inside means the whole square is
-     * inside, because a convex shape contains everything between points it contains. All four
-     * outside <em>the same edge</em> means the square cannot touch the shape at all, which is the
-     * case that matters for cost: a surface clipped to the near plane has a bounding box the size
-     * of the frame and covers a fraction of it, and sampling all of that sixteen times over is
-     * most of the work a naive fill does.</p>
+     * <p>Two shortcuts, both exact for a convex shape, and between them they spare most of the
+     * pixels {@link #spanOfRow} leaves undecided from being supersampled. All four corners inside
+     * means the whole square is inside, because a convex shape contains everything between points
+     * it contains. All four outside <em>the same edge</em> means the square cannot touch the shape
+     * at all.</p>
      *
      * @return {@link #ALL}, {@link #NONE}, or {@link #SOME} when the square straddles an edge and
      *     only supersampling can say how much of it is covered

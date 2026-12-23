@@ -42,8 +42,13 @@ public class LinearOpModeHarness extends OpModeHarness {
             } finally {
                 // What the SDK does when the OpMode thread unwinds: a telemetry.update() the
                 // transmission interval was still holding back goes out now rather than never.
-                setTelemetryTransmissionInterval(0);
-                eventLoopIteration();
+                try {
+                    setTelemetryTransmissionInterval(0);
+                    eventLoopIteration();
+                } finally {
+                    // And then what OpModeManagerImpl does once the OpMode has stopped.
+                    notifyStopped();
+                }
             }
         }, "opmode-" + linearOpMode.getClass().getSimpleName());
         thread.setDaemon(true);

@@ -16,6 +16,7 @@ public final class CameraState {
     private double secondsSinceFrame;
     private int framesDue;
     private int framesDelivered;
+    private int framesSkipped;
     private double elapsedSeconds;
 
     public CameraState(double framesPerSecond) {
@@ -56,6 +57,15 @@ public final class CameraState {
         return framesDelivered;
     }
 
+    /**
+     * How many owed frames were never rendered because a newer one was already due.
+     *
+     * <p>Only a camera delivering in real time skips frames; see {@link #takeNewestFrameDue()}.</p>
+     */
+    public int framesSkipped() {
+        return framesSkipped;
+    }
+
     /** Advances the clock, accruing whole frames as their intervals pass. */
     void tick(double seconds) {
         elapsedSeconds += seconds;
@@ -76,6 +86,34 @@ public final class CameraState {
         framesDue = 0;
         framesDelivered += due;
         return due;
+    }
+
+    /**
+     * Claims only the newest frame owed, counting the older ones as skipped.
+     *
+     * <p>What a real camera does when whatever reads it falls behind: the sensor keeps exposing at
+     * its own rate, the driver keeps the latest buffer, and the consumer gets that one, never a
+     * queue of stale pictures. A simulation running against the wall clock has to do the same,
+     * because rendering every frame a long cycle owed makes the next cycle longer still.</p>
+     *
+     * @return whether a frame was owed at all
+     */
+    public boolean takeNewestFrameDue() {
+        if (framesDue == 0) {
+            return false;
+        }
+        framesSkipped += framesDue - 1;
+        framesDue = 0;
+        framesDelivered++;
+        return true;
+    }
+
+    /**
+     * Counts every frame owed as skipped: the consumer is still busy with an earlier one.
+     */
+    public void skipFramesDue() {
+        framesSkipped += framesDue;
+        framesDue = 0;
     }
 
     /**

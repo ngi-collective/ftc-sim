@@ -19,4 +19,16 @@ public interface FrameSource {
      * is expected to adapt to it rather than impose its own, because a real camera does.</p>
      */
     void render(SyntheticFrame frame);
+
+    /**
+     * This source as it is right now, for a frame that will be drawn later on another thread.
+     *
+     * <p>A frame is taken at one instant and may be rendered some time after it. A source whose
+     * picture depends on state that keeps moving &mdash; a robot's pose &mdash; returns a copy
+     * pinned to the present, so the frame shows the field as it was when the frame was due rather
+     * than half of one tick and half of the next. A source with nothing to pin returns itself.</p>
+     */
+    default FrameSource frozen() {
+        return this;
+    }
 }

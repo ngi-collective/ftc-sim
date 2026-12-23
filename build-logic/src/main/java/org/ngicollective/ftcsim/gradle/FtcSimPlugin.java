@@ -17,6 +17,7 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.Copy;
 import org.gradle.api.tasks.JavaExec;
 import org.gradle.api.tasks.Sync;
+import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.testing.Test;
 
 import java.io.File;
@@ -332,6 +333,7 @@ public abstract class FtcSimPlugin implements Plugin<Project> {
 
     private static void unitTests(Project project, File natives, boolean inRepository) {
         String provider = inRepository ? ":buildVisionNatives" : "unpackFtcSimVisionNatives";
+        File sdks = inRepository ? robolectricSdks(project) : null;
         project.getTasks().withType(Test.class).configureEach(test -> {
             if (!test.getName().endsWith("UnitTest")) {
                 return;
@@ -343,7 +345,47 @@ public abstract class FtcSimPlugin implements Plugin<Project> {
             test.dependsOn(provider);
             // An input as well as a dependency: a rebuilt detector is a different detector.
             test.getInputs().dir(natives).withPropertyName("visionNatives").optional();
+            if (sdks != null) {
+                test.dependsOn("stageRobolectricSdks");
+                test.systemProperty("robolectric.offline", "true");
+                test.systemProperty("robolectric.dependency.dir", sdks.getAbsolutePath());
+            }
         });
+    }
+
+    /**
+     * The Android runtime jars Robolectric needs, resolved by Gradle into one directory: SDK 28,
+     * the sandbox's ({@code @Config(sdk = 28)}), and 34, the compile SDK it reads resources from.
+     *
+     * <p>Left to itself Robolectric downloads them from Maven Central on first use, through a
+     * bare {@code HttpURLConnection} with no retry, and CI failed every vision test on one
+     * refused request. Gradle retries, caches, and honours the build's repositories.</p>
+     *
+     * <p>shortcut: in this repository only, because offline Robolectric finds no SDK missing from
+     * this list and a team's own test may ask for one; extend once teams can name theirs.</p>
+     */
+    private static File robolectricSdks(Project project) {
+        File out = project.getLayout().getBuildDirectory().dir("ftc-sim/robolectric-sdks").get()
+                .getAsFile();
+        TaskProvider<Sync> stage = project.getTasks().register("stageRobolectricSdks",
+                Sync.class, task -> {
+            task.setDescription("Stage Robolectric's Android runtime jars for offline unit tests");
+            task.into(out);
+        });
+        // One configuration per jar: in one, conflict resolution would keep only the newest.
+        for (String sdk : new String[] {"28:9-robolectric-4913185-2-i6",
+                "34:14-robolectric-10818077-i6"}) {
+            String[] parts = sdk.split(":");
+            Configuration jar = project.getConfigurations().create("ftcSimRobolectricSdk"
+                    + parts[0], configuration -> {
+                configuration.setCanBeConsumed(false);
+                configuration.setTransitive(false);
+            });
+            project.getDependencies().add(jar.getName(),
+                    "org.robolectric:android-all-instrumented:" + parts[1]);
+            stage.configure(task -> task.from(jar));
+        }
+        return out;
     }
 
     private static void dashboard(Project project, File natives, boolean inRepository) {
