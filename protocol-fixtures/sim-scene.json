@@ -680,6 +680,7 @@
         "blue": 200
       }
     ],
+    "held": [],
     "structures": [
       {
         "name": "HIVE FRAME",

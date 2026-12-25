@@ -32,13 +32,14 @@ public final class RobotConfig {
     private final Map<String, ServoConfig> servos;
     private final Map<String, SensorConfig> sensors;
     private final VolumeConfig intakeMouth;
+    private final StorageConfig storage;
     private final PinpointMount pinpoint;
 
     private RobotConfig(String name, ChassisConfig chassis, DrivetrainConfig drivetrain,
                         String imuName, CameraConfig camera, Map<String, MotorConfig> motors,
                         Map<String, LauncherConfig> launchers, Map<String, ServoConfig> servos,
                         Map<String, SensorConfig> sensors, VolumeConfig intakeMouth,
-                        PinpointMount pinpoint) {
+                        StorageConfig storage, PinpointMount pinpoint) {
         this.name = name;
         this.chassis = chassis;
         this.drivetrain = drivetrain;
@@ -49,6 +50,7 @@ public final class RobotConfig {
         this.servos = Collections.unmodifiableMap(servos);
         this.sensors = Collections.unmodifiableMap(sensors);
         this.intakeMouth = intakeMouth;
+        this.storage = storage;
         this.pinpoint = pinpoint;
     }
 
@@ -115,10 +117,15 @@ public final class RobotConfig {
         }
         ChassisConfig chassis = ChassisConfig.from(json.child("chassis"));
         VolumeConfig intakeMouth = null;
+        StorageConfig storage = null;
         if (json.names().contains("intake")) {
             // A pickup robot's mouth: the box a ball has to enter to be collected. Optional, like
             // every block that not every robot has &mdash; a shooter declares none.
-            intakeMouth = VolumeConfig.from(json.child("intake").child("mouth"));
+            ConfigJson intake = json.child("intake");
+            intakeMouth = VolumeConfig.from(intake.child("mouth"));
+            if (intake.names().contains("storage")) {
+                storage = StorageConfig.from(intake.child("storage"), motors, servos, launchers);
+            }
         }
         PinpointMount pinpoint = null;
         if (json.names().contains("pinpoint")) {
@@ -136,6 +143,7 @@ public final class RobotConfig {
                 servos,
                 sensors,
                 intakeMouth,
+                storage,
                 pinpoint);
     }
 
@@ -149,12 +157,20 @@ public final class RobotConfig {
         return intakeMouth;
     }
 
-    /** The robot's name, as shown in the dashboard. */
+    /**
+     * Where collected balls are kept and what feeds them to a launcher, or null when this robot
+     * keeps none: then a ball that enters {@link #intakeMouth()} is simply gone.
+     */
+    public StorageConfig storage() {
+        return storage;
+    }
+
     /** This robot's goBILDA Pinpoint and where its pods are, or null when it has none. */
     public PinpointMount pinpoint() {
         return pinpoint;
     }
 
+    /** The robot's name, as shown in the dashboard. */
     public String name() {
         return name;
     }

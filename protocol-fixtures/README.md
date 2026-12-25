@@ -13,6 +13,9 @@ scene staged them and are spinning; one it never touched is still at its staged 
 identity orientation, which is honest and is why the test asserts the law &mdash; a ball that has
 moved has rolled &mdash; rather than a count.
 
+`sim-scene.json`'s `held` was added by hand, empty, when robots gained storage: the example robot
+has none, so that is what the session would send.
+
 Both carry the tipping HIVE's seams. Each of `sim-scene.json`'s two HIVEs has a `pivot` (a point
 on its axis, the axis, and the angle its solids are drawn at) and the four FLOWERs and the A-frame
 have `"pivot": null`; every tag carries `attachedTo`, naming the HIVE whose CELL it is stuck to.
@@ -28,9 +31,9 @@ asserts that case separately. The same is true of `pivot`: this protocol seriali
 purpose, so a bolted-down structure carries the key with a null rather than dropping it.
 
 `sim-score.json` comes from a third session, `--scenario match-staging`, which is the manual's own
-match setup: three NECTAR in each upward-facing CELL and nothing else on the field. So the capture
-is 6-6 before anyone has driven, which is a figure the game manual can be checked against rather
-than one this repository chose. It holds two volumes and not four because only an upward-facing
+match setup: three NECTAR in each upward-facing CELL, and POLLEN in the FLOWERs and GARDENs, which
+score nothing here. So the capture is 6-6 before anyone has driven, which is a figure the game
+manual can be checked against rather than one this repository chose. It holds two volumes and not four because only an upward-facing
 CELL can score, and it is in the connect greeting &mdash; unlike `sim-bodies.json` &mdash; because
 nothing else on the wire lets the browser work a score out for itself. The two `TIP` tallies are
 zero for the same reason the pivots are at their stops: nobody has shot at anything. The shape is

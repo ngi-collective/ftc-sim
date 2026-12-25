@@ -47,6 +47,7 @@ import {
   type SimConfig,
   type SimDrivetrain,
   type SimField,
+  type SimPivot,
   type SimPose,
   type SimScenarios,
   type SimScore,
@@ -334,7 +335,7 @@ describe('sim frames', () => {
   it('carry the scene as tags, elements and structures, each tag a quad and a pattern', () => {
     expectFields(
       simSceneFrame.payload,
-      ['tags', 'elements', 'structures'] satisfies (keyof ScenePayload)[],
+      ['tags', 'elements', 'held', 'structures'] satisfies (keyof ScenePayload)[],
     );
     const tagFields = [
       'id',
@@ -448,6 +449,22 @@ describe('sim frames', () => {
     const ids = new Set(simSceneFrame.payload.elements.map((element) => element.id));
     for (const body of simBodiesFrame.payload.bodies) {
       expect(ids).toContain(body.id);
+    }
+  });
+
+  it('name every field of a hinge angle, and key it to a structure in the scene that pivots', () => {
+    // Checking that the list is there says nothing about what is inside it. A key the browser
+    // spells differently leaves the HIVE drawn upright while its balls fall out and the score
+    // counts the TIP.
+    const named = ['structureName', 'angleRadians'] satisfies (keyof SimPivot)[];
+    const pivots = simBodiesFrame.payload.pivots;
+    expect(pivots.length).toBeGreaterThan(0);
+    const hinged = simSceneFrame.payload.structures
+      .filter((structure) => 'pivot' in structure && structure.pivot)
+      .map((structure) => structure.name);
+    for (const pivot of pivots) {
+      expectFields(pivot, named);
+      expect(hinged).toContain(pivot.structureName);
     }
   });
 

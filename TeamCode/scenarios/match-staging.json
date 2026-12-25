@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "Match staging: three NECTAR in each upward-facing CELL",
+  "name": "Match staging: NECTAR in the raised CELLs, POLLEN in the FLOWERs, GARDENs and robot",
 
   "elements": {
     "red-nectar-1": { "kind": "RED_NECTAR", "cell": "RED AUDIENCE" },
@@ -9,6 +9,41 @@
 
     "blue-nectar-1": { "kind": "BLUE_NECTAR", "cell": "BLUE SCORING" },
     "blue-nectar-2": { "kind": "BLUE_NECTAR", "cell": "BLUE SCORING" },
-    "blue-nectar-3": { "kind": "BLUE_NECTAR", "cell": "BLUE SCORING" }
+    "blue-nectar-3": { "kind": "BLUE_NECTAR", "cell": "BLUE SCORING" },
+
+    "flower-red-1": { "kind": "POLLEN", "flower": "FLOWER RED" },
+    "flower-red-2": { "kind": "POLLEN", "flower": "FLOWER RED" },
+    "flower-red-3": { "kind": "POLLEN", "flower": "FLOWER RED" },
+    "flower-red-4": { "kind": "POLLEN", "flower": "FLOWER RED" },
+
+    "flower-blue-1": { "kind": "POLLEN", "flower": "FLOWER BLUE" },
+    "flower-blue-2": { "kind": "POLLEN", "flower": "FLOWER BLUE" },
+    "flower-blue-3": { "kind": "POLLEN", "flower": "FLOWER BLUE" },
+    "flower-blue-4": { "kind": "POLLEN", "flower": "FLOWER BLUE" },
+
+    "flower-audience-1": { "kind": "POLLEN", "flower": "FLOWER AUDIENCE" },
+    "flower-audience-2": { "kind": "POLLEN", "flower": "FLOWER AUDIENCE" },
+    "flower-audience-3": { "kind": "POLLEN", "flower": "FLOWER AUDIENCE" },
+    "flower-audience-4": { "kind": "POLLEN", "flower": "FLOWER AUDIENCE" },
+
+    "flower-scoring-1": { "kind": "POLLEN", "flower": "FLOWER SCORING" },
+    "flower-scoring-2": { "kind": "POLLEN", "flower": "FLOWER SCORING" },
+    "flower-scoring-3": { "kind": "POLLEN", "flower": "FLOWER SCORING" },
+    "flower-scoring-4": { "kind": "POLLEN", "flower": "FLOWER SCORING" },
+
+    "garden-red-1": { "kind": "POLLEN", "garden": "GARDEN RED" },
+    "garden-red-2": { "kind": "POLLEN", "garden": "GARDEN RED" },
+    "garden-red-3": { "kind": "POLLEN", "garden": "GARDEN RED" },
+    "garden-red-4": { "kind": "POLLEN", "garden": "GARDEN RED" },
+
+    "garden-blue-1": { "kind": "POLLEN", "garden": "GARDEN BLUE" },
+    "garden-blue-2": { "kind": "POLLEN", "garden": "GARDEN BLUE" },
+    "garden-blue-3": { "kind": "POLLEN", "garden": "GARDEN BLUE" },
+    "garden-blue-4": { "kind": "POLLEN", "garden": "GARDEN BLUE" },
+
+    "preload-1": { "kind": "POLLEN", "preload": true },
+    "preload-2": { "kind": "POLLEN", "preload": true },
+    "preload-3": { "kind": "POLLEN", "preload": true },
+    "preload-4": { "kind": "POLLEN", "preload": true }
   }
 }

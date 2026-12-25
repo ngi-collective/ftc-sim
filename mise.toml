@@ -108,9 +108,21 @@ run = "tools/dashboard.sh"
 description = "Serve the simulation socket from Gradle directly, flags via --args (ws://localhost:8765)"
 run = "./gradlew :TeamCode:dashboard"
 
+# Vitest in Node: no browser is opened and none has to be installed. Node is this task's own tool
+# because Vitest needs it (22.12 or later) and nothing else here does.
+[tasks.test-ui]
+description = "Typecheck the dashboard's UI and run its unit tests"
+dir = "driver-hub-dashboard"
+tools = { node = "24" }
+run = """
+bun install --frozen-lockfile
+bun run typecheck
+bun run test
+"""
+
 [tasks.ci]
 description = "Run all tests necessary to pass CI"
-depends = ["lint", "test"]
+depends = ["lint", "test", "test-ui"]
 
 [tasks.lint]
 description = "Run Android lint on TeamCode"

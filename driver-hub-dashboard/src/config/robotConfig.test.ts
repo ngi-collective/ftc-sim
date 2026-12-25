@@ -18,6 +18,7 @@ import {
   setDeviceType,
   setDeviceVolumeField,
   toDocument,
+  type BuilderState,
 } from './robotConfig';
 
 /**
@@ -99,6 +100,51 @@ describe('the robot config model', () => {
     const motors = toDocument(state).motors as object;
     expect(Object.hasOwn(motors, '__proto__')).toBe(true);
     expect(JSON.parse(JSON.stringify(toDocument(state))).motors).toHaveProperty(['__proto__']);
+  });
+
+  describe('an intake with storage', () => {
+    const storing = {
+      ...example,
+      intake: {
+        mouth: example.launchers.flywheel.mouth,
+        storage: { intakeDevice: 'intake', feederDevice: 'FL', launcher: 'flywheel', secondsPerBall: 0.25 },
+      },
+    };
+    const storageOf = (state: BuilderState) =>
+      (toDocument(state).intake as { storage: Record<string, unknown> }).storage;
+
+    it('keeps naming its devices while one is retyped through another one\'s name', () => {
+      let state = fromDocument(storing);
+      expect(toDocument(state)).toEqual(storing);
+      const feeder = devicesOf(state, 'motor').find((row) => row.name === 'FL')!;
+      const intake = devicesOf(state, 'servo')[0];
+      for (const typed of ['intake', 'intakeF', 'feeder']) state = renameDevice(state, 'motor', feeder.id, typed);
+      state = renameDevice(state, 'servo', intake.id, 'roller');
+
+      expect(storageOf(state)).toEqual({ ...storing.intake.storage, intakeDevice: 'roller', feederDevice: 'feeder' });
+    });
+
+    it('is reported, not dropped, when a device it needs is deleted or can no longer spin', () => {
+      let state = fromDocument(storing);
+      const intake = devicesOf(state, 'servo')[0];
+      expect(problems(state, 'example')).toEqual([]);
+      const complaint = ['intake storage: intakeDevice must be a motor or a continuous servo'];
+      expect(problems(setDeviceType(state, 'servo', intake.id, 'positional'), 'example')).toEqual(complaint);
+      state = removeDevice(state, 'servo', intake.id);
+      expect(toDocument(state).intake).toEqual(storing.intake);
+      expect(problems(state, 'example')).toEqual(complaint);
+    });
+
+    it('survives swapping its servo for a motor of the same name', () => {
+      let state = fromDocument(storing);
+      state = removeDevice(state, 'servo', devicesOf(state, 'servo')[0].id);
+      state = addDevice(state, 'motor');
+      const added = devicesOf(state, 'motor').at(-1)!;
+      state = renameDevice(state, 'motor', added.id, 'intake');
+      expect(toDocument(state).intake).toEqual(storing.intake);
+      state = renameDevice(state, 'motor', added.id, 'INTAKE');
+      expect(storageOf(state).intakeDevice).toBe('INTAKE');
+    });
   });
 
   it('gives a sensor the geometry its new type needs when the type changes', () => {

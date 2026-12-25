@@ -137,8 +137,7 @@ class ScenarioFilesTest {
     void theMatchStagingScenarioScoresSixAllianceEach() {
         // What the manual sets up before a match starts (§10.3.1: three NECTAR in each
         // upward-facing CELL), and therefore the score a field nobody has touched already shows.
-        // This is the one scenario whose elements are not on the tiles, so it is also the check
-        // that a CELL-staged ball lands in the CELL: the six are placed from the CELL's own
+        // It is also the check that a CELL-staged ball lands in the CELL: the six NECTAR are placed from the CELL's own
         // geometry, and the score is computed by containment against that same geometry, so a ball
         // put a few inches out would score nothing.
         BioBuzzScenario staging = BioBuzzScenario.named("match-staging");
@@ -153,20 +152,91 @@ class ScenarioFilesTest {
     }
 
     @Test
-    void stagedBallsAreSpreadAcrossTheCellRatherThanStacked() {
+    void stagedBallsDoNotStartInsideOneAnother() {
         // Three NECTAR at one point would be interpenetrating before the first step, and the
         // solver's first act would be to fire them apart -- emptying the basket this scenario
-        // exists to fill. They have to start at least a diameter apart.
+        // exists to fill. The same goes for POLLEN up a FLOWER or along a GARDEN: any two balls
+        // have to start at least the sum of their radii apart.
         List<GameElement> staged = BioBuzzScenario.named("match-staging").elements();
 
         for (int first = 0; first < staged.size(); first++) {
             for (int second = first + 1; second < staged.size(); second++) {
                 Vec3 apart = staged.get(first).centre().minus(staged.get(second).centre());
-                assertTrue(apart.length() >= BioBuzzElements.NECTAR_DIAMETER_METRES - 1e-9,
+                double touching = staged.get(first).radiusMetres()
+                        + staged.get(second).radiusMetres();
+                assertTrue(apart.length() >= touching - 1e-9,
                         "elements " + first + " and " + second + " start " + apart.length()
                                 + " m apart, which is inside one another");
             }
         }
+    }
+
+    @Test
+    void theMatchStagingScenarioPutsFourPollenInEveryFlowerAndGarden() {
+        // Manual §10.3.1: 4 POLLEN in each of the 4 FLOWERs and 4 in each GARDEN. The other
+        // sixteen are pre-loads for four robots, and this scenario has one.
+        int pollen = 0;
+        int redGarden = 0;
+        int blueGarden = 0;
+        for (GameElement element : BioBuzzScenario.named("match-staging").elements()) {
+            if (!"POLLEN".equals(element.name())) {
+                continue;
+            }
+            pollen++;
+            Vec3 at = element.centre();
+            // Figure 10-2: red's is in the corner between the red and audience walls, blue's is
+            // the opposite one, and both lines lie along the audience or scoring wall.
+            if (at.x() < -1.4 && at.y() < -1.7) {
+                redGarden++;
+            } else if (at.x() > 1.4 && at.y() > 1.7) {
+                blueGarden++;
+            }
+        }
+        assertEquals(24, pollen);
+        assertEquals(4, redGarden);
+        assertEquals(4, blueGarden);
+    }
+
+    @Test
+    void theMatchStagingScenarioPreloadsTheRobotWithFourPollen() {
+        SimulatedScene scene = BioBuzzScenario.named("match-staging").scene();
+
+        assertEquals(4, scene.preloads().size());
+        for (GameElement preload : scene.preloads()) {
+            assertEquals("POLLEN", preload.name());
+        }
+    }
+
+    @Test
+    void aFifthPollenOrANectarHasNoStagedPlaceInAGarden(@TempDir Path directory)
+            throws IOException {
+        StringBuilder five = new StringBuilder();
+        for (int ball = 1; ball <= 5; ball++) {
+            five.append(ball == 1 ? "" : ", ").append("\"ball-").append(ball)
+                    .append("\": {\"kind\": \"POLLEN\", \"garden\": \"GARDEN RED\"}");
+        }
+        assertTrue(refusal(directory, five.toString()).contains("ball-5"));
+        assertTrue(refusal(directory, "\"odd\": {\"kind\": \"RED_NECTAR\","
+                + " \"garden\": \"GARDEN RED\"}").contains("only POLLEN"));
+        assertTrue(refusal(directory, "\"lost\": {\"kind\": \"POLLEN\","
+                + " \"flower\": \"FLOWER GREEN\"}").contains("FLOWER RED"));
+        assertTrue(refusal(directory, "\"typo\": {\"kind\": \"POLLEN\","
+                + " \"flwoer\": \"FLOWER RED\"}").contains("flower"));
+        assertTrue(refusal(directory, "\"torn\": {\"kind\": \"POLLEN\","
+                + " \"flower\": \"FLOWER RED\", \"garden\": \"GARDEN RED\"}")
+                .contains("one place"));
+        assertTrue(refusal(directory, "\"torn\": {\"kind\": \"POLLEN\","
+                + " \"preload\": true, \"garden\": \"GARDEN RED\"}")
+                .contains("one place"));
+    }
+
+    /** What loading a scenario with these elements is refused with. */
+    private static String refusal(Path directory, String elements) throws IOException {
+        Path file = directory.resolve("refused.json");
+        Files.write(file, ("{\"version\": 1, \"name\": \"refused\", \"elements\": {" + elements
+                + "}}").getBytes(StandardCharsets.UTF_8));
+        return assertThrows(IllegalArgumentException.class, () -> BioBuzzScenario.load(file))
+                .getMessage();
     }
 
     @Test

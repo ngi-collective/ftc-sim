@@ -37,13 +37,16 @@ public final class BioBuzzScenario {
     private final BioBuzzField.HiveTip redHive;
     private final BioBuzzField.HiveTip blueHive;
     private final List<GameElement> elements;
+    private final List<GameElement> preloads;
 
     private BioBuzzScenario(String name, BioBuzzField.HiveTip redHive,
-                           BioBuzzField.HiveTip blueHive, List<GameElement> elements) {
+                           BioBuzzField.HiveTip blueHive, List<GameElement> elements,
+                            List<GameElement> preloads) {
         this.name = name;
         this.redHive = redHive;
         this.blueHive = blueHive;
         this.elements = elements;
+        this.preloads = preloads;
     }
 
     /** Reads a scenario, failing with the file and field name if anything is wrong. */
@@ -68,17 +71,20 @@ public final class BioBuzzScenario {
         }
 
         List<GameElement> elements = new ArrayList<>();
+        List<GameElement> preloads = new ArrayList<>();
         if (json.names().contains("elements")) {
             ConfigJson all = json.child("elements");
-            // How many are already staged in each CELL, so the next one is put beside them rather
-            // than inside them: see stagedIn.
-            Map<String, Integer> perCell = new LinkedHashMap<>();
+            // How many are already staged in each CELL, FLOWER and GARDEN, so the next one is put
+            // beside them rather than inside them: see stagedIn and stagedPollen.
+            Map<String, Integer> perPlace = new LinkedHashMap<>();
             for (String label : all.names()) {
-                elements.add(element(label, all.child(label), red, blue, perCell));
+                ConfigJson ball = all.child(label);
+                (preloaded(ball) ? preloads : elements)
+                        .add(element(label, ball, red, blue, perPlace));
             }
         }
 
-        return new BioBuzzScenario(json.string("name"), red, blue, elements);
+        return new BioBuzzScenario(json.string("name"), red, blue, elements, preloads);
     }
 
     private static BioBuzzField.HiveTip tip(ConfigJson hives, String alliance,
@@ -96,18 +102,25 @@ public final class BioBuzzScenario {
                 + "\", which is not a HIVE tip state; use AUDIENCE_UP or AUDIENCE_DOWN");
     }
 
+    private static boolean preloaded(ConfigJson ball) {
+        return ball.names().contains("preload") && ball.bool("preload");
+    }
+
     /**
      * One ball: what kind it is, and where it starts.
      *
      * <p>The kind decides the size and colour, so a scenario cannot describe a five-inch yellow
      * NECTAR that no match will ever contain.</p>
      *
-     * <p>Two ways to say where. {@code xMetres} and {@code yMetres} put it on the tiles, which is
-     * where most of a match's elements start. {@code cell} puts it inside a named CELL, which is
-     * where the manual stages three NECTAR per alliance (&sect;10.3.1) &mdash; four and a half feet
+     * <p>Five ways to say where, and exactly one of them per ball. {@code xMetres} and
+     * {@code yMetres} put it on the tiles, wherever the scenario likes. {@code "preload": true}
+     * puts it aboard the robot, next out in file order. {@code cell} puts it inside a named CELL,
+     * which is where the manual stages three NECTAR per alliance (&sect;10.3.1) &mdash; four and a half feet
      * up, on a basket whose position depends on how the HIVE is tipped. A scenario naming
      * coordinates for that would be restating CAD this repository already holds, and would be
-     * wrong for the other tip state.</p>
+     * wrong for the other tip state. {@code flower} and {@code garden} are the same idea for the
+     * other two places a match stages POLLEN: a name, and the ball takes the next of the four
+     * positions there.</p>
      *
      * <p>{@code cell} names one of the four CELLs, not "whichever of red's is up", and a scenario
      * that tips a HIVE and then stages into the CELL that has become the low one gets exactly
@@ -117,21 +130,47 @@ public final class BioBuzzScenario {
      * including a situation nobody would set up on purpose.</p>
      */
     private static GameElement element(String label, ConfigJson json, BioBuzzField.HiveTip red,
-                                       BioBuzzField.HiveTip blue, Map<String, Integer> perCell) {
+                                       BioBuzzField.HiveTip blue, Map<String, Integer> perPlace) {
         String kind = json.string("kind");
         boolean inCell = json.names().contains("cell");
-        if (inCell && (json.names().contains("xMetres") || json.names().contains("yMetres"))) {
-            throw new IllegalArgumentException(json.source() + ": element \"" + label + "\" gives"
-                    + " both a CELL and coordinates; a ball starts in one place, and which of the"
-                    + " two won would be whichever this code read first");
+        List<String> places = new ArrayList<>();
+        for (String place : new String[] {"cell", "flower", "garden"}) {
+            if (json.names().contains(place)) {
+                places.add(place);
+            }
+        }
+        if (json.names().contains("xMetres") || json.names().contains("yMetres")) {
+            places.add("coordinates");
+        }
+        if (preloaded(json)) {
+            places.add("preload");
+        }
+        if (places.size() > 1) {
+            throw new IllegalArgumentException(json.source() + ": element \"" + label + "\" gives "
+                    + places + "; a ball starts in one place, and which of them won would be"
+                    + " whichever this code read first");
+        }
+        if (places.isEmpty()) {
+            throw new IllegalArgumentException(json.source() + ": element \"" + label + "\" does not"
+                    + " say where it starts; give xMetres and yMetres, or a cell, flower or garden"
+                    + " by name, or \"preload\": true to start it aboard the robot");
+        }
+        if (places.contains("flower") || places.contains("garden")) {
+            return stagedPollen(label, json, kind, places.get(0), perPlace);
         }
 
         // A ball on the tiles rests on them, so its centre is one radius up, and the radius comes
         // from the kind. That is why the height is settled inside each branch rather than beside
         // the coordinates: the scenario says which tile to put it on, not how big it is.
-        Vec3 at = inCell
-                ? stagedIn(json, json.string("cell"), red, blue, perCell)
-                : new Vec3(json.number("xMetres"), json.number("yMetres"), 0.0);
+        Vec3 at;
+        if (inCell) {
+            at = stagedIn(json, json.string("cell"), red, blue, perPlace);
+        } else if (preloaded(json)) {
+            // Nowhere on the field. The launcher's mouth is where it will turn up.
+            at = new Vec3(0.0, 0.0, 0.0);
+        } else {
+            at = new Vec3(json.number("xMetres"), json.number("yMetres"), 0.0);
+        }
 
         if ("POLLEN".equalsIgnoreCase(kind)) {
             return BioBuzzElements.pollenAt(at.x(), at.y(),
@@ -151,6 +190,37 @@ public final class BioBuzzScenario {
     }
 
     /**
+     * The next of the POLLEN a match stages in a FLOWER or a GARDEN.
+     *
+     * <p>Only POLLEN, and only as many as the manual puts there (&sect;10.3.1), because the
+     * positions are that setup's. A fifth ball, or a NECTAR, has no staged position to take, and
+     * overlapping it with one that does would fire the two apart on the first step.</p>
+     */
+    private static GameElement stagedPollen(String label, ConfigJson json, String kind,
+                                            String place, Map<String, Integer> perPlace) {
+        if (!"POLLEN".equalsIgnoreCase(kind)) {
+            throw new IllegalArgumentException(json.source() + ": element \"" + label + "\" stages a "
+                    + kind + " in a " + place + ", and a match stages only POLLEN there");
+        }
+        String name = json.string(place);
+        List<GameElement> positions;
+        try {
+            positions = "flower".equals(place)
+                    ? BioBuzzFlowers.pollenIn(name) : BioBuzzGardens.pollenIn(name);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(json.source() + ": " + e.getMessage(), e);
+        }
+        Integer staged = perPlace.get(name);
+        int index = staged == null ? 0 : staged;
+        if (index >= positions.size()) {
+            throw new IllegalArgumentException(json.source() + ": element \"" + label + "\" is one"
+                    + " more than the " + positions.size() + " POLLEN a match stages in " + name);
+        }
+        perPlace.put(name, index + 1);
+        return positions.get(index);
+    }
+
+    /**
      * Where in a CELL to put the next ball staged in it.
      *
      * <p>Along the CELL's own width, working outward from the middle: the first sits at the
@@ -165,16 +235,16 @@ public final class BioBuzzScenario {
      * step, and it is already the thing under test.</p>
      */
     private static Vec3 stagedIn(ConfigJson json, String cellName, BioBuzzField.HiveTip red,
-                                 BioBuzzField.HiveTip blue, Map<String, Integer> perCell) {
+                                 BioBuzzField.HiveTip blue, Map<String, Integer> perPlace) {
         Pose3d cell;
         try {
             cell = BioBuzzHive.cell(cellName, red, blue);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(json.source() + ": " + e.getMessage(), e);
         }
-        Integer staged = perCell.get(cellName);
+        Integer staged = perPlace.get(cellName);
         int index = staged == null ? 0 : staged;
-        perCell.put(cellName, index + 1);
+        perPlace.put(cellName, index + 1);
 
         // 0, +1, -1, +2, -2 ... in units of a NECTAR's width, which is the widest thing that can
         // be staged. Five fit across the manual's 20 in opening before this runs out of CELL.
@@ -201,6 +271,11 @@ public final class BioBuzzScenario {
         return elements;
     }
 
+    /** The balls the robot starts out holding, the first to be fed first. */
+    public List<GameElement> preloads() {
+        return preloads;
+    }
+
     /**
      * The field this scenario describes, ready to render.
      *
@@ -211,6 +286,7 @@ public final class BioBuzzScenario {
      * field with no FLOWERs in it while the default field had them.</p>
      */
     public SimulatedScene scene() {
-        return BioBuzzField.scene(redHive, blueHive).withElements(elements);
+        return BioBuzzField.scene(redHive, blueHive).withElements(elements)
+                .withPreloads(preloads);
     }
 }

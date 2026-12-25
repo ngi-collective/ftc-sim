@@ -36,6 +36,16 @@ public final class ScenePayload {
     public final List<Element> elements;
 
     /**
+     * The balls aboard the robot: described, but not on the field, so not to be drawn yet.
+     *
+     * <p>Sent because {@link BodiesPayload} is only positions. A ball the robot feeds to its
+     * launcher turns up there under the id it has here, and a browser that connected while it was
+     * aboard would otherwise have no colour or radius to draw it with. Its position is not
+     * meaningful.</p>
+     */
+    public final List<Element> held;
+
+    /**
      * The field's own furniture: the FLOWERs, and the HIVE once it tips.
      *
      * <p>Published rather than drawn from the browser's own knowledge of the season, because the
@@ -48,9 +58,11 @@ public final class ScenePayload {
      */
     public final List<Structure> structures;
 
-    public ScenePayload(List<Tag> tags, List<Element> elements, List<Structure> structures) {
+    public ScenePayload(List<Tag> tags, List<Element> elements, List<Element> held,
+                        List<Structure> structures) {
         this.tags = tags;
         this.elements = elements;
+        this.held = held;
         this.structures = structures;
     }
 

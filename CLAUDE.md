@@ -41,6 +41,7 @@ mise run dashboard --scenario tipping-hive   # the same, with a field arrangemen
 mise run dashboard --dev                     # ...served by Vite with hot reload, for UI work
 mise run dashboard-headless  # the same JVM straight from Gradle, for scripts (ws://localhost:8765)
 mise run dashboard-headless --args="--port 8775 --camera-port 8776"  # ...on spare ports
+mise run test-ui     # dashboard UI: typecheck and vitest in Node, no browser
 mise run lint
 mise run clean
 mise run setup-sdk         # (re)install the SDK packages the build needs
@@ -60,7 +61,7 @@ Supervised processes: `hub ps` before starting anything, one name per service, a
 ## Workflow
 
 - Avoid making changes in `FtcRobotController` - that is managed upstream and will make conflicts more painful as the official SDK gets updated.
-- Run `mise run test` for tests and `mise run lint` before considering any work done.
+- Run `mise run test` for tests (and `mise run test-ui` after touching the dashboard UI) and `mise run lint` before considering any work done.
 
 ## Build setup
 
@@ -219,12 +220,11 @@ replaces `FtcRobotControllerService.setupRobot`, which is what waits for the net
   takes it off the end of the yaw-pitch-roll chart, so the far state needs 180° of **roll**, and
   without it the four ids reverse along the row with every pattern upside down. A detector reports
   zero detections, because a rotated 36h11 codeword is usually not a codeword.
-- The one number nobody has measured is **`BioBuzzHive.PIVOT_HOLD_NEWTON_METRES`**, the torque
-  holding a HIVE against its stop. It is bracketed by the manual: the three NECTAR a MATCH stages
-  in each CELL weigh 0.34 N·m and must not tip it, and a TIP is worth ten elements so more than
-  ten POLLEN would make tipping pointless. Measure it on a real field by putting POLLEN into a
-  raised CELL one at a time and counting; `HiveTipTest` states what the current figure implies
-  rather than enshrining it.
+- **How much tips a HIVE is FIRST's calibration, not a guess**: 8 POLLEN, or 3 NECTAR + 3 POLLEN,
+  and one POLLEN fewer does not, with the last ball tossed in (Event Field Setup Guide §12.3).
+  `BioBuzzHive.PIVOT_HOLD_NEWTON_METRES` is fitted to that and `HiveTipTest` runs the table, so
+  anything that changes the hold, the ball masses in `BioBuzzElements` or the CELL's colliders has
+  to keep it passing. Real fields are trimmed by hand and vary by about a ball.
 - **The season is a module, and the core never names it.** Everything BioBuzz-specific lives in
   `:Season-BioBuzz` (`org.ngicollective.ftcsim.season`), which depends on `:TestFramework`;
   nothing in `TestFramework` or `Dashboard` main may import it, and the Gradle dependency direction
@@ -252,12 +252,14 @@ replaces `FtcRobotControllerService.setupRobot`, which is what waits for the net
 - A CELL counts **any** POLLEN or NECTAR, of either colour: points follow the basket, not the ball
   (manual §10.5.1, and the same rule as GARDEN and FLOWER). Containment is of the ball's
   **centre**, not "at least partially", which is the CELL rule and not the FLOWER one.
-- A scenario stages a ball either on the tiles (`xMetres`/`yMetres`) or inside a CELL
+- A scenario stages a ball on the tiles (`xMetres`/`yMetres`), in a FLOWER or GARDEN
+  (`"flower": "FLOWER RED"`, `"garden": "GARDEN BLUE"`; POLLEN only, four each) or inside a CELL
   (`"cell": "RED AUDIENCE"`), which is where the manual's three NECTAR per alliance start — four
-  and a half feet up, on a basket whose position depends on the tip. `match-staging` is that setup
-  and reads 6-6 before anyone has driven; `tipping-hive` is the same three NECTAR plus four POLLEN
-  lying in launcher range of red's raised CELL, which is a HIVE two good shots short of going
-  over.
+  and a half feet up, on a basket whose position depends on the tip. `"preload": true`
+  starts it aboard the robot. `match-staging` is the manual's on-field setup with one robot's four
+  pre-loaded POLLEN, and reads 6-6 before anyone has driven;
+  `tipping-hive` is red's three NECTAR plus four POLLEN lying in launcher range of red's raised
+  CELL, which is a HIVE three good shots short of going over.
 - **A scenario is chosen in the browser, not at startup.** `sim/scenarios` carries the names in
   `TeamCode/scenarios/`, the directory they live in, and which one is loaded; `sim/scenario`
   loads one by name, and a **null** name is the real request that means "the robot's own field",
@@ -284,6 +286,13 @@ replaces `FtcRobotControllerService.setupRobot`, which is what waits for the net
   spinning up throws it at whatever speed the wheel has *now*, so it dribbles a foot and lands on
   the tiles out of reach. Driving onto a ball with the flywheel already at speed is the difference
   between a shot and a nudge, and it is the same order `LauncherTest.spunUpOver` uses.
+- **A robot can hold balls, if `intake.storage` in `robot-config` says so.** Then the mouth
+  collects only while `intakeDevice` (a motor or a continuous servo) turns inward, up to
+  `capacity`, and `feederDevice` puts them in the `launcher`'s mouth one per `secondsPerBall`,
+  first in first out. A held ball is out of the physics world, so sensors, camera and score do not
+  see it. That launcher then throws only fed balls, so the spin-up-before-collecting rule above is
+  for robots without storage, which includes the example robot. A `mouth` with no `storage`
+  destroys what it touches. See `docs/adr/0010-held-balls-leave-the-world.md`.
 - **Shots are steep lobs, and the field forces it.** A raised CELL's mouth is 1.51 m up and 0.30 m
   from the field's centre line, and a legal robot cannot get its nose further back than about
   1.4 m from it, so the straight line to the target is already near 60° — anything flatter cannot

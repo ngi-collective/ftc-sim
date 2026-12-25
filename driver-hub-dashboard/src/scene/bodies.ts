@@ -248,15 +248,15 @@ export function createBodyBuffer(): BodyBuffer {
 
       const before = new Map<string, number>();
       if (fraction !== null && previous) {
-        for (const pivot of previous.pivots ?? []) before.set(pivot.name, pivot.angleRadians);
+        for (const pivot of previous.pivots ?? []) before.set(pivot.structureName, pivot.angleRadians);
       }
 
       for (const pivot of latest.pivots ?? []) {
-        const from = before.get(pivot.name);
+        const from = before.get(pivot.structureName);
         // A pivot the older frame never named has no journey either: it has only just begun to
         // tip, so its newest angle is the only one there is.
         angles.set(
-          pivot.name,
+          pivot.structureName,
           fraction === null || from === undefined
             ? pivot.angleRadians
             : from + (pivot.angleRadians - from) * fraction,

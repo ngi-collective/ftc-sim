@@ -15,22 +15,39 @@ package org.ngicollective.ftcsim.camera;
  */
 public final class GameElement {
 
+    /** What a ball is assumed to weigh for its size when nobody has said: a hollow plastic one. */
+    private static final double NOMINAL_KILOGRAMS_PER_CUBIC_METRE = 120.0;
+
     private final String name;
     private final Vec3 centre;
     private final double radius;
+    private final double mass;
     private final int red;
     private final int green;
     private final int blue;
 
+    /** A ball nobody has weighed, given a plausible mass for its size. */
     public GameElement(String name, Vec3 centre, double diameterMetres,
+                       int red, int green, int blue) {
+        this(name, centre, diameterMetres,
+                Math.PI / 6.0 * Math.pow(diameterMetres, 3.0) * NOMINAL_KILOGRAMS_PER_CUBIC_METRE,
+                red, green, blue);
+    }
+
+    public GameElement(String name, Vec3 centre, double diameterMetres, double massKilograms,
                        int red, int green, int blue) {
         if (!(diameterMetres > 0.0)) {
             throw new IllegalArgumentException(
                     name + " must have a positive diameter; got " + diameterMetres + "m");
         }
+        if (!(massKilograms > 0.0)) {
+            throw new IllegalArgumentException(
+                    name + " must have a positive mass; got " + massKilograms + "kg");
+        }
         this.name = name;
         this.centre = centre;
         this.radius = diameterMetres / 2.0;
+        this.mass = massKilograms;
         this.red = red;
         this.green = green;
         this.blue = blue;
@@ -40,11 +57,11 @@ public final class GameElement {
      * The same ball somewhere else &mdash; what a physics step produces.
      *
      * <p>A copy rather than a move, because a scene is immutable and a renderer half way through
-     * drawing one must not have the floor shift under it. The name, radius and colour come along
+     * drawing one must not have the floor shift under it. The name, size, mass and colour come along
      * unchanged: those are what the ball <em>is</em>, and only where it is has changed.</p>
      */
     public GameElement movedTo(Vec3 centre) {
-        return new GameElement(name, centre, radius * 2.0, red, green, blue);
+        return new GameElement(name, centre, radius * 2.0, mass, red, green, blue);
     }
 
     public String name() {
@@ -57,6 +74,10 @@ public final class GameElement {
 
     public double radiusMetres() {
         return radius;
+    }
+
+    public double massKilograms() {
+        return mass;
     }
 
     public int red() {

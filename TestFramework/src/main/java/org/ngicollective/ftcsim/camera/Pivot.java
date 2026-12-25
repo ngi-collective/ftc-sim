@@ -29,7 +29,7 @@ package org.ngicollective.ftcsim.camera;
  * <p>An over-centre mechanism is normally bi-stable because its mass hangs off the axis, and the
  * HIVE's CELLs measurably do &mdash; 5.53&nbsp;in off it, from the CAD. Modelling that literally
  * makes the HIVE impossible to tip: the well is {@code m g d (1 - cos 30°)}, which for anything
- * that weighs what two sheet-metal baskets weigh is several joules, and a 22&nbsp;g POLLEN arrives
+ * that weighs what two sheet-metal baskets weigh is several joules, and a 25&nbsp;g POLLEN arrives
  * with a third of one. A real HIVE is therefore counterweighted about its pivot and held by the
  * dampers the manual names, neither of which is published anywhere.</p>
  *

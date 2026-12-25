@@ -605,6 +605,13 @@ public class LocalDashboardBackend implements DashboardBackend {
         sessionScene = scene;
         applySceneLocked();
         buildPhysicsLocked();
+        int preloads = scene == null ? 0 : scene.preloads().size();
+        if (preloads > physics.held().size()) {
+            // Here and not where the world is built, which is again on every INIT and every stop.
+            System.err.println("[dashboard] " + robot.name() + " has room for "
+                    + physics.held().size() + " of the " + preloads
+                    + " balls this scenario preloads; the rest are left out");
+        }
         publishSceneLocked();
         publishScoreLocked();
     }
@@ -655,7 +662,7 @@ public class LocalDashboardBackend implements DashboardBackend {
         }
         DriveModel drive = driveLocked();
         SimulatedScene scene = ((SceneFrameSource) frames).scene();
-        physics = FieldPhysics.of(scene.elements(), scene.structures(),
+        physics = FieldPhysics.of(scene.elements(), scene.preloads(), scene.structures(),
                 drive == null ? FieldConfig.standard() : drive.field(),
                 drive == null ? null : drive.robot());
         hardware.setPhysics(physics);
@@ -1303,7 +1310,8 @@ public class LocalDashboardBackend implements DashboardBackend {
             }
         }
 
-        return new ScenePayload(tags, elementsPayload(scene), structuresPayload(scene));
+        return new ScenePayload(tags, elementsPayload(scene), heldPayload(),
+                structuresPayload(scene));
     }
 
     /**
@@ -1320,14 +1328,27 @@ public class LocalDashboardBackend implements DashboardBackend {
         List<BodyState> bodies = physics == null ? null : physics.bodies();
         List<ScenePayload.Element> elements = new ArrayList<>(balls.size());
         for (int i = 0; i < balls.size(); i++) {
-            GameElement element = balls.get(i);
-            Vec3 centre = element.centre();
-            int id = bodies == null ? i : bodies.get(i).id();
-            elements.add(new ScenePayload.Element(id, element.name(),
-                    centre.x(), centre.y(), centre.z(), element.radiusMetres(),
-                    element.red(), element.green(), element.blue()));
+            elements.add(elementPayload(bodies == null ? i : bodies.get(i).id(), balls.get(i)));
         }
         return elements;
+    }
+
+    /** The balls aboard the robot, under the ids sim/bodies will use once they are fed out. */
+    private List<ScenePayload.Element> heldPayload() {
+        List<ScenePayload.Element> held = new ArrayList<>();
+        if (physics != null) {
+            for (Map.Entry<Integer, GameElement> ball : physics.held().entrySet()) {
+                held.add(elementPayload(ball.getKey(), ball.getValue()));
+            }
+        }
+        return held;
+    }
+
+    private static ScenePayload.Element elementPayload(int id, GameElement element) {
+        Vec3 centre = element.centre();
+        return new ScenePayload.Element(id, element.name(),
+                centre.x(), centre.y(), centre.z(), element.radiusMetres(),
+                element.red(), element.green(), element.blue());
     }
 
     /**

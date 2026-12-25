@@ -43,10 +43,20 @@ export interface BuilderState {
    * order: a pinpoint after the sensors stays after the sensors. Keys the page adds go last.
    */
   order?: string[];
+  /**
+   * The rows the intake's storage names, by id. A name is edited a keystroke at a time and can
+   * pass through another device's on the way, so following it by name would lose track of which
+   * device was meant.
+   */
+  storage?: Partial<Record<StorageDevice, number>>;
 }
 
 /** The four wheels DriveModel needs, one motor each. */
 const DRIVE_ROLES = ['frontLeft', 'frontRight', 'backLeft', 'backRight'] as const;
+
+/** The fields of an intake's {@code storage} that name a device. See {@code StorageConfig}. */
+export const STORAGE_DEVICES = ['intakeDevice', 'feederDevice', 'launcher'] as const;
+export type StorageDevice = (typeof STORAGE_DEVICES)[number];
 
 /** The motor roles the drive model knows. Anything else is a mechanism it leaves alone. */
 export const MOTOR_ROLES = ['frontLeft', 'frontRight', 'backLeft', 'backRight', 'launcher', 'mechanism'] as const;
@@ -107,7 +117,43 @@ export function fromDocument(raw: unknown): BuilderState {
       if (Object.hasOwn(launchers, row.name)) row.launcher = launchers[row.name];
     }
   }
+  const storage = isObject(document.intake) ? document.intake.storage : undefined;
+  if (isObject(storage)) {
+    state.storage = {};
+    for (const field of STORAGE_DEVICES) {
+      const row = [...state.motors, ...state.servos].find(({ name }) => name === storage[field]);
+      if (row) state.storage[field] = row.id;
+    }
+  }
   return state;
+}
+
+/**
+ * Points a storage field whose device was deleted at a new device given the same name. Swapping a
+ * servo for a motor is a delete and an add, and the intake should survive it.
+ */
+function relinkStorage(state: BuilderState): BuilderState {
+  const intake = state.document.intake;
+  if (!state.storage || !isObject(intake) || !isObject(intake.storage)) return state;
+  const devices = [...state.motors, ...state.servos];
+  const links = { ...state.storage };
+  for (const field of STORAGE_DEVICES) {
+    if (devices.some((device) => device.id === links[field])) continue;
+    const named = devices.find((device) => device.name === (intake.storage as JsonObject)[field]);
+    if (named) links[field] = named.id;
+  }
+  return { ...state, storage: links };
+}
+
+/** The intake block with its storage naming its devices as they are called now. */
+function intakeBlock(state: BuilderState, intake: unknown): unknown {
+  if (!isObject(intake) || !isObject(intake.storage)) return intake;
+  const storage = { ...intake.storage };
+  for (const field of STORAGE_DEVICES) {
+    const row = storageDevice(state, field);
+    if (row) storage[field] = row.name;
+  }
+  return { ...intake, storage };
 }
 
 // fromEntries, not assignment: a device named "__proto__" must be a key, not a prototype.
@@ -121,11 +167,14 @@ function section(list: DeviceRow[]): JsonObject {
  * <p>Launchers are keyed by the motor that spins them, and the loader refuses a launcher whose key
  * is not a motor. They ride on their motor's row, so one whose motor was deleted goes with it,
  * and a renamed motor's launcher is written under the new name. Otherwise deleting a flywheel motor would turn into
- * a save error about a block the person never touched. Optional sections the robot has nothing
+ * a save error about a block the person never touched. An intake's storage names its devices too,
+ * and {@link intakeBlock} keeps those in step; one left without a device is a problem the page
+ * reports, because the page is also where another is chosen. Optional sections the robot has nothing
  * in are omitted, which is how the hand-written files say "none".</p>
  */
 export function toDocument(state: BuilderState): JsonObject {
   const blocks: JsonObject = { ...state.document };
+  if ('intake' in blocks) blocks.intake = intakeBlock(state, blocks.intake);
   blocks.motors = section(state.motors);
   const launchers = state.motors.filter((row) => row.launcher !== undefined);
   if (launchers.length > 0) {
@@ -210,7 +259,7 @@ export function freshName(list: DeviceRow[], kind: DeviceKind): string {
 export function addDevice(state: BuilderState, kind: DeviceKind): BuilderState {
   const list = devicesOf(state, kind);
   const row: DeviceRow = { id: rowId(), name: freshName(list, kind), fields: defaultFields(kind) };
-  return withDevices(state, kind, [...list, row]);
+  return relinkStorage(withDevices(state, kind, [...list, row]));
 }
 
 export function removeDevice(state: BuilderState, kind: DeviceKind, id: number): BuilderState {
@@ -228,10 +277,12 @@ export function renameDevice(
   id: number,
   name: string,
 ): BuilderState {
-  return withDevices(
-    state,
-    kind,
-    devicesOf(state, kind).map((row) => (row.id === id ? { ...row, name } : row)),
+  return relinkStorage(
+    withDevices(
+      state,
+      kind,
+      devicesOf(state, kind).map((row) => (row.id === id ? { ...row, name } : row)),
+    ),
   );
 }
 
@@ -289,8 +340,8 @@ export function setTopLevel(state: BuilderState, key: string, value: unknown): B
  */
 export type DeviceBlock = 'imu' | 'camera' | 'pinpoint';
 
-/** A top-level block the page edits field by field: a device's, or the chassis's. */
-export type Block = DeviceBlock | 'chassis';
+/** A top-level block the page edits field by field: a device's, the chassis's or the intake's. */
+export type Block = DeviceBlock | 'chassis' | 'intake';
 
 /** Sets {@code name} inside a top-level block, which is how the IMU, camera and Pinpoint are named. */
 export function setBlockName(state: BuilderState, block: DeviceBlock, name: string): BuilderState {
@@ -364,6 +415,98 @@ export function disablePinpoint(state: BuilderState): BuilderState {
   const document = { ...state.document };
   delete document.pinpoint;
   return { ...state, document };
+}
+
+/**
+ * Gives the robot an intake mouth across its nose, the same box the example robot's launcher has.
+ * With no storage it removes every ball it touches.
+ */
+export function enableIntake(state: BuilderState): BuilderState {
+  if (blockFields(state, 'intake')) return state;
+  return setTopLevel(state, 'intake', {
+    mouth: {
+      forwardMetres: 0.24,
+      leftMetres: 0.0,
+      heightMetres: 0.06,
+      lengthMetres: 0.06,
+      widthMetres: 0.2,
+      tallMetres: 0.12,
+    },
+  });
+}
+
+export function disableIntake(state: BuilderState): BuilderState {
+  const document = { ...state.document };
+  delete document.intake;
+  return { ...state, document, storage: undefined };
+}
+
+/** One of the intake's two boxes of fields, or null when it has no such block. */
+export function intakeFields(state: BuilderState, key: 'mouth' | 'storage'): JsonObject | null {
+  const fields = blockFields(state, 'intake')?.[key];
+  return isObject(fields) ? fields : null;
+}
+
+/** Sets one field of the mouth or the storage; {@code undefined} removes it, as for a block. */
+export function setIntakeField(
+  state: BuilderState,
+  key: 'mouth' | 'storage',
+  field: string,
+  value: unknown,
+): BuilderState {
+  const next: JsonObject = { ...intakeFields(state, key), [field]: value };
+  if (value === undefined) delete next[field];
+  return setBlockField(state, 'intake', key, next);
+}
+
+/**
+ * The devices a storage field can name: a motor that spins a launcher, or for the other two
+ * anything that can be left running, which is a motor or a continuous servo. Not the drive wheels,
+ * which the loader would accept and nobody means.
+ */
+export function storageChoices(state: BuilderState, field: StorageDevice): DeviceRow[] {
+  if (field === 'launcher') return state.motors.filter((row) => row.launcher !== undefined);
+  return [
+    ...state.servos.filter((row) => row.fields.type === 'continuous'),
+    ...state.motors.filter(
+      (row) => !DRIVE_ROLES.includes(row.fields.role as never) && row.launcher === undefined,
+    ),
+  ];
+}
+
+/** The device a storage field names, whether or not it is still one it may name. */
+export function storageDevice(state: BuilderState, field: StorageDevice): DeviceRow | undefined {
+  const id = state.storage?.[field];
+  return [...state.motors, ...state.servos].find((row) => row.id === id);
+}
+
+export function setStorageDevice(state: BuilderState, field: StorageDevice, id: number): BuilderState {
+  return { ...state, storage: { ...state.storage, [field]: id } };
+}
+
+/**
+ * Lets the intake keep what it collects, using the first devices that could do each job. The
+ * intake and the feeder start on different ones where the robot has two.
+ */
+export function enableStorage(state: BuilderState): BuilderState {
+  if (!blockFields(state, 'intake') || intakeFields(state, 'storage')) return state;
+  const [intake, feeder] = storageChoices(state, 'intakeDevice');
+  const [launcher] = storageChoices(state, 'launcher');
+  const next = setBlockField(state, 'intake', 'storage', {
+    intakeDevice: '',
+    feederDevice: '',
+    launcher: '',
+    capacity: 4,
+    secondsPerBall: 0.25,
+  });
+  return {
+    ...next,
+    storage: { intakeDevice: intake?.id, feederDevice: (feeder ?? intake)?.id, launcher: launcher?.id },
+  };
+}
+
+export function disableStorage(state: BuilderState): BuilderState {
+  return { ...setBlockField(state, 'intake', 'storage', undefined), storage: undefined };
 }
 
 /**
@@ -508,6 +651,36 @@ export function problems(state: BuilderState, fileName: string): string[] {
       found.push('webcam: heightMetres must be a positive number, or empty for the deck height');
     }
     if (!positive(camera.framesPerSecond)) found.push('webcam: framesPerSecond must be a positive number');
+  }
+  if (blockFields(state, 'intake')) {
+    const mouth = intakeFields(state, 'mouth') ?? {};
+    for (const field of VOLUME_OFFSETS) {
+      if (!finite(mouth[field])) found.push(`intake: mouth.${field} must be a number`);
+    }
+    for (const field of VOLUME_EXTENTS) {
+      if (!positive(mouth[field])) found.push(`intake: mouth.${field} must be a positive number`);
+    }
+  }
+  const storage = intakeFields(state, 'storage');
+  if (storage) {
+    for (const field of STORAGE_DEVICES) {
+      const row = storageDevice(state, field);
+      const works = field === 'launcher'
+        ? row?.launcher !== undefined
+        : row && (state.motors.includes(row) || row.fields.type === 'continuous');
+      if (!works) {
+        found.push(
+          `intake storage: ${field} must be ` +
+            (field === 'launcher' ? 'a motor that spins a launcher' : 'a motor or a continuous servo'),
+        );
+      }
+    }
+    if ('capacity' in storage && !(positive(storage.capacity) && Number.isInteger(storage.capacity))) {
+      found.push('intake storage: capacity must be a whole number of balls, or empty for 4');
+    }
+    if (!positive(storage.secondsPerBall)) {
+      found.push('intake storage: secondsPerBall must be a positive number');
+    }
   }
   const pinpoint = blockFields(state, 'pinpoint');
   if (pinpoint) {

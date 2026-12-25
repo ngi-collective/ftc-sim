@@ -12,6 +12,7 @@ import org.ngicollective.ftcsim.camera.GameElement;
 import org.ngicollective.ftcsim.camera.Pose3d;
 import org.ngicollective.ftcsim.camera.Structure;
 import org.ngicollective.ftcsim.camera.Vec3;
+import org.ngicollective.ftcsim.hardware.FakeCRServo;
 import org.ngicollective.ftcsim.hardware.FakeHardwareMap;
 import org.ngicollective.ftcsim.season.BioBuzzElements;
 import org.ngicollective.ftcsim.season.BioBuzzField;
@@ -348,8 +349,8 @@ class LauncherTest {
      * <p>A burst of three, on top of the three NECTAR a MATCH stages in the CELL (&sect;10.3.1).
      * The mouth is the wheel, so three balls sitting in it leave together; a queue fed one at a
      * time is what an intake is for and what {@code LauncherTeleOp} does with a driver behind it.
-     * The staged NECTAR matter: they are 0.34 of the 0.6&nbsp;N&nbsp;m holding the HIVE, so what
-     * arrives has only the rest to beat, and that is the position a real match starts from.</p>
+     * The staged NECTAR matter: FIRST calibrates a HIVE to tip on three POLLEN on top of them,
+     * where an empty CELL takes eight, and that is the position a real match starts from.</p>
      */
     @Test
     void aBurstIntoAStagedCellTipsTheHiveForTwenty() throws IOException {
@@ -391,5 +392,89 @@ class LauncherTest {
                 world.elements(), PivotState.swingsOf(world.pivots()));
         assertEquals(BioBuzzScore.POINTS_PER_TIP, score.redPoints(),
                 "twenty for the TIP, and the basket that earned it has emptied itself: " + score);
+    }
+
+    /**
+     * The whole game loop: drive over balls with the intake running, carry them to the HIVE, and
+     * feed them to the wheel until it tips.
+     *
+     * <p>One at a time, unlike the burst above, because that is what storage changes: the wheel is
+     * at speed before the first ball reaches it and the feeder spaces out the rest.</p>
+     */
+    @Test
+    void ballsCollectedOffTheTilesAndFedToTheWheelTipTheHive() throws IOException {
+        RobotConfig robot = robot(SLINGER_JSON
+                .replace("\"flywheel\": { \"role\"", "\"INTAKE\": { \"role\": \"mechanism\","
+                        + " \"mirrored\": false, \"rpm\": 312.0, \"ticksPerRevolution\": 537.7 },\n"
+                        + "    \"flywheel\": { \"role\"")
+                .replaceFirst("\\}\\s*$", ", \"servos\": { \"feeder\": { \"type\": \"continuous\" } },"
+                        + " \"intake\": { \"mouth\": { \"forwardMetres\": 0.24, \"leftMetres\": 0.0,"
+                        + " \"heightMetres\": 0.06, \"lengthMetres\": 0.06, \"widthMetres\": 0.20,"
+                        + " \"tallMetres\": 0.12 }, \"storage\": { \"intakeDevice\": \"INTAKE\","
+                        + " \"feederDevice\": \"feeder\", \"launcher\": \"flywheel\","
+                        + " \"secondsPerBall\": 0.3 } } }"));
+        FakeHardwareMap hardware = FakeHardwareMap.builder()
+                .addMotor("FL").addMotor("FR").addMotor("BL").addMotor("BR").addMotor("INTAKE")
+                .addMotor("flywheel", MotorBehaviors.ramping(SPIN_UP_SECONDS))
+                .addCRServo("feeder")
+                .addImu("imu", ImuBehaviors.followingChassis())
+                .withDrivetrain(robot, FieldConfig.standard())
+                .withMechanisms(robot)
+                .build();
+        String[] wheels = {"FL", "FR", "BL", "BR"};
+        for (String wheel : wheels) {
+            hardware.motor(wheel).state().setMaxSpeed(312.0, 537.7);
+        }
+        hardware.motor("flywheel").state().setMaxSpeed(FREE_RPM, TICKS_PER_REVOLUTION);
+
+        BioBuzzField.HiveTip red = BioBuzzField.HiveTip.AUDIENCE_UP;
+        BioBuzzField.HiveTip blue = BioBuzzField.HiveTip.AUDIENCE_DOWN;
+        List<GameElement> balls = new ArrayList<>();
+        Pose3d cell = BioBuzzHive.cell(BioBuzzField.RED_AUDIENCE, red, blue);
+        for (int staged = -1; staged <= 1; staged++) {
+            Vec3 at = cell.position()
+                    .plus(cell.left().scaled(staged * BioBuzzElements.NECTAR_DIAMETER_METRES));
+            balls.add(BioBuzzElements.redNectarAt(at.x(), at.y(), at.z()));
+        }
+        for (int ball = 0; ball < 4; ball++) {
+            balls.add(BioBuzzElements.pollen(1.2, -0.9 + ball * 0.2));
+        }
+        hardware.drive().setPose(new Pose2d(1.2, -1.4, Math.PI / 2.0));
+        FieldPhysics world = FieldPhysics.of(balls, BioBuzzHive.all(red, blue),
+                FieldConfig.standard(), robot);
+        hardware.setPhysics(world);
+
+        hardware.motor("flywheel").setPower(0.35);
+        hardware.motor("INTAKE").setPower(1.0);
+        for (String wheel : wheels) {
+            hardware.motor(wheel).setPower(0.4);
+        }
+        run(hardware, 2.0);
+        assertEquals(4, world.held().size(), "driving over four balls should collect them all");
+
+        for (String wheel : wheels) {
+            hardware.motor(wheel).setPower(0.0);
+        }
+        hardware.motor("INTAKE").setPower(0.0);
+        hardware.drive().setPose(
+                new Pose2d(-BioBuzzHive.HIVE_OFFSET_METRES, -1.50, Math.PI / 2.0));
+        FakeCRServo feeder = hardware.tryGet(FakeCRServo.class, "feeder");
+        feeder.setPower(1.0);
+        while (world.held().size() > 2) {
+            hardware.advance(TICK);
+        }
+        feeder.setPower(0.0);
+        run(hardware, 3.0);
+        assertEquals(0, world.pivots().get(0).completedSwings(),
+                "FIRST calibrates a HIVE to hold with two POLLEN on the staged NECTAR");
+
+        feeder.setPower(1.0);
+        run(hardware, 5.0);
+        assertTrue(world.held().isEmpty(), "every ball should have been fed");
+
+        PivotState hive = world.pivots().get(0);
+        assertEquals(BioBuzzHive.RED, hive.structureName());
+        assertEquals(1, hive.completedSwings(), "one load on top of the staged NECTAR should have tipped"
+                + " the red HIVE; it is at " + Math.toDegrees(hive.angleRadians()) + " degrees");
     }
 }

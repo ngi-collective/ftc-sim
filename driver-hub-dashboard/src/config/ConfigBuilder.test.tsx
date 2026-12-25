@@ -113,6 +113,50 @@ describe('the config builder', () => {
     expect(host.textContent).toContain('wrote /team/robot-config/example.json');
   });
 
+  it('adds an intake with storage, chooses its devices, and saves what the loader reads', () => {
+    const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
+    show(p);
+    click(buttonIn(section('motors'), '+ add motor'));
+    const names = section('motors').querySelectorAll<HTMLInputElement>('input[aria-label="motor name"]');
+    type(names[names.length - 1], 'feeder');
+
+    click(buttonIn(section('intake'), '+ add intake'));
+    click(buttonIn(section('intake'), '+ add storage'));
+    const field = (label: string) =>
+      section('intake').querySelector<HTMLInputElement & HTMLSelectElement>(`[aria-label="${label}"]`)!;
+    const options = [...field('storage feeder').querySelectorAll('option')];
+    expect(options.map((option) => option.textContent)).toEqual(['intake', 'feeder']);
+
+    // The servo and the motor trade jobs, to show the choice is what is saved.
+    const choose = (label: string, name: string) =>
+      act(() => {
+        const option = [...field(label).querySelectorAll('option')].find((o) => o.textContent === name)!;
+        field(label).value = option.value;
+        field(label).dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    choose('storage intake', 'feeder');
+    choose('storage feeder', 'intake');
+    type(field('holds'), '3');
+    type(field('s per ball'), '0.4');
+    type(field('fwd m'), '0.25');
+
+    click(buttonIn(host, 'save'));
+    const saved = (p.onSave as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    expect(saved.intake.mouth.forwardMetres).toBe(0.25);
+    expect(saved.intake.storage).toEqual({
+      intakeDevice: 'feeder',
+      feederDevice: 'intake',
+      launcher: 'flywheel',
+      capacity: 3,
+      secondsPerBall: 0.4,
+    });
+
+    click(buttonIn(section('intake'), 'remove storage'));
+    click(buttonIn(host, 'save'));
+    const without = (p.onSave as ReturnType<typeof vi.fn>).mock.calls[1][1];
+    expect(Object.keys(without.intake)).toEqual(['mouth']);
+  });
+
   it('reloads a saved config into the page as it was saved', () => {
     // Save from one page...
     const first = props({ configName: 'example', loaded: { name: 'example', config: example } });

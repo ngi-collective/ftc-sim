@@ -25,14 +25,8 @@ import java.util.List;
  * has happened &mdash; the HIVE is a body on a hinge with a hold torque and a damper, and every
  * test here is asking the solver what it did with what was thrown at it.</p>
  *
- * <h2>These state what the hold torque implies, rather than enshrining it</h2>
- *
- * <p>{@link BioBuzzHive#PIVOT_HOLD_NEWTON_METRES} is an estimate bracketed by two things the
- * manual does print, and somebody with a real field will measure it properly one day. So the
- * assertions below are written to hold for any figure in that bracket: the staged NECTAR stay put,
- * a handful more tips it, one ball never does, and a tip takes long enough to shoot into. The
- * exact counts appear in the messages rather than in the expectations wherever that is possible.
- * </p>
+ * <p>How much it takes is FIRST's calibration table, which
+ * {@link #theHiveMeetsEveryNecessaryRowOfFirstsCalibration} runs.</p>
  */
 class HiveTipTest {
 
@@ -49,8 +43,8 @@ class HiveTipTest {
     /**
      * Balls put into a CELL, either staged in it or dropped above its mouth.
      *
-     * <p>The two are different experiments and the difference is the point: a HIVE holds three
-     * NECTAR staged in it and tips on three arriving from above. Staged means what a scenario
+     * <p>The two are different experiments, because a ball arriving tips a HIVE that the same ball
+     * resting in it does not. Staged means what a scenario
      * file's {@code "cell"} does &mdash; the interior's own centre, spread along its width by a
      * NECTAR's diameter, left to settle by the solver &mdash; so this is the arrangement a match
      * really starts from rather than an approximation of it.</p>
@@ -140,17 +134,68 @@ class HiveTipTest {
                 "and all three are still in there, which is the six points a match starts at");
     }
 
+    /**
+     * Event Field Setup Guide V1.0 &sect;12.3, the rows marked "Necessary": what is already resting
+     * at the back of the CELL, then one more POLLEN tossed in.
+     */
+    @Test
+    void theHiveMeetsEveryNecessaryRowOfFirstsCalibration() {
+        for (double tossedFrom : new double[] {0.05, 0.15, 0.30}) {
+            assertCalibrated(3, 1, tossedFrom, 0);
+            assertCalibrated(3, 2, tossedFrom, 1);
+            assertCalibrated(0, 6, tossedFrom, 0);
+            assertCalibrated(0, 7, tossedFrom, 1);
+        }
+    }
+
+    private static void assertCalibrated(int nectar, int pollen, double tossedFrom, int tips) {
+        Pose3d cell = raisedCell();
+        List<GameElement> placed = new ArrayList<>();
+        // A row in the crook of the back and the floor, touching both but for a millimetre.
+        double along = -(nectar * BioBuzzElements.NECTAR_DIAMETER_METRES
+                + pollen * BioBuzzElements.POLLEN_DIAMETER_METRES) / 2.0;
+        for (int ball = 0; ball < nectar + pollen; ball++) {
+            boolean isPollen = ball >= nectar;
+            double radius = (isPollen ? BioBuzzElements.POLLEN_DIAMETER_METRES
+                    : BioBuzzElements.NECTAR_DIAMETER_METRES) / 2.0;
+            along += radius;
+            Vec3 at = cell.position().plus(cell.left().scaled(along))
+                    .plus(cell.forward().scaled(
+                            radius + 0.001 - BioBuzzHive.CELL_DEPTH_METRES / 2.0))
+                    .plus(cell.up().scaled(radius + 0.001 - BioBuzzHive.CELL_RISE_METRES / 2.0));
+            along += radius;
+            placed.add(isPollen ? BioBuzzElements.pollenAt(at.x(), at.y(), at.z())
+                    : BioBuzzElements.redNectarAt(at.x(), at.y(), at.z()));
+        }
+        String load = nectar + " NECTAR and " + pollen + " POLLEN";
+        FieldPhysics world = worldWith(placed);
+        run(world, 1.2);
+        assertEquals(0.0, degrees(world), 1.0, load + " should rest in the CELL");
+
+        // Settled first and tossed at in a second world, since a world's balls are given up front.
+        List<GameElement> balls = new ArrayList<>(world.elements());
+        world.destroy();
+        Vec3 over = cell.position()
+                .plus(cell.forward().scaled(BioBuzzHive.CELL_DEPTH_METRES / 2.0));
+        balls.add(BioBuzzElements.pollenAt(over.x(), over.y(), over.z() + tossedFrom));
+        world = worldWith(balls);
+        run(world, 5.0);
+        assertEquals(tips, redHive(world).completedSwings(), "one POLLEN tossed from "
+                + tossedFrom + " m onto " + load + " left the HIVE at " + degrees(world));
+        world.destroy();
+    }
+
     @Test
     void enoughPollenInTheRaisedCellTipsTheHiveAndEmptiesIt() {
         // The season's whole mechanic, and every part of it is emergent: nothing counts balls or
         // decides a tip has happened. The HIVE goes over because the weight in one basket beats
         // what holds it, and it empties because the basket it was in is now pointing at the floor.
-        FieldPhysics world = worldWith(droppedInto(raisedCell(), 6, true));
+        FieldPhysics world = worldWith(droppedInto(raisedCell(), 8, true));
 
         run(world, 3.0);
 
         assertEquals(2.0 * BioBuzzHive.TIP_DEGREES, degrees(world), 1.0,
-                "six POLLEN should have put it against the far stop");
+                "eight POLLEN should have put it against the far stop");
         assertEquals(1, redHive(world).completedSwings(), "which is one HIVE TIP");
 
         // Scored against the CELLs where they now are, which is the whole reason the volumes ride
@@ -194,7 +239,7 @@ class HiveTipTest {
         // movement" -- which is only a thing that can happen if a tip is a motion rather than an
         // instant. A HIVE that snapped over in one solver step would make that warning
         // unreproducible and would let a shot land in a CELL that no longer exists.
-        FieldPhysics world = worldWith(droppedInto(raisedCell(), 6, true));
+        FieldPhysics world = worldWith(droppedInto(raisedCell(), 8, true));
 
         double leftTheStop = Double.NaN;
         double arrived = Double.NaN;
@@ -224,7 +269,7 @@ class HiveTipTest {
         // The reason a tip goes through the scene rather than being applied to any one of them: an
         // OpMode ranges off the AprilTag cluster under a CELL and scores into the volume behind
         // its mouth, and those two plus the panels a ball bounces off have to be one rigid body.
-        FieldPhysics world = worldWith(droppedInto(raisedCell(), 6, true));
+        FieldPhysics world = worldWith(droppedInto(raisedCell(), 8, true));
         SimulatedScene before = BioBuzzField.scene(UP, DOWN);
         // A tag, not the cluster's own origin: the SDK's cluster frame sits nine inches behind the
         // plate the tags are printed on, so it moves a good deal less than they do.

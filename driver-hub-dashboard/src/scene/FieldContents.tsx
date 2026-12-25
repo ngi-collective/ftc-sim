@@ -245,6 +245,8 @@ interface Ball {
   position: [number, number, number];
   radius: number;
   material: THREE.MeshStandardMaterial;
+  /** Aboard the robot when the scene was sent, so not drawn until a body frame names it. */
+  held: boolean;
 }
 
 /**
@@ -258,7 +260,15 @@ interface Ball {
  * re-render the console log and the device rail along with the canvas, which is the trade
  * {@code messages.ts} already made for the pose.</p>
  */
-function GameElements({ elements, bodies }: { elements: SceneElement[]; bodies: BodyBuffer }) {
+function GameElements({
+  elements,
+  held,
+  bodies,
+}: {
+  elements: SceneElement[];
+  held: SceneElement[];
+  bodies: BodyBuffer;
+}) {
   // One unit sphere scaled per element, and one material per distinct colour: a floor covered in
   // identical pollen costs draw calls, not uploads.
   const geometry = useMemo(() => new THREE.SphereGeometry(1, 16, 12), []);
@@ -267,7 +277,7 @@ function GameElements({ elements, bodies }: { elements: SceneElement[]; bodies: 
   const { balls, materials } = useMemo(() => {
     const byColour = new Map<number, THREE.MeshStandardMaterial>();
     const built: Ball[] = [];
-    for (const element of elements) {
+    for (const element of [...elements, ...held]) {
       const packed = (element.red << 16) | (element.green << 8) | element.blue;
       let material = byColour.get(packed);
       if (!material) {
@@ -283,10 +293,11 @@ function GameElements({ elements, bodies }: { elements: SceneElement[]; bodies: 
         position: scenePoint(element),
         radius: element.radiusMetres,
         material,
+        held: held.includes(element),
       });
     }
     return { balls: built, materials: byColour };
-  }, [elements]);
+  }, [elements, held]);
   useEffect(
     () => () => {
       for (const material of materials.values()) material.dispose();
@@ -320,7 +331,7 @@ function GameElements({ elements, bodies }: { elements: SceneElement[]; bodies: 
         mesh.position.set(ball.position[0], ball.position[1], ball.position[2]);
         mesh.quaternion.set(0, 0, 0, 1);
         // A new scene puts every ball back, including any a capture hid below.
-        mesh.visible = true;
+        mesh.visible = !ball.held;
       }
       return;
     }
@@ -341,7 +352,7 @@ function GameElements({ elements, bodies }: { elements: SceneElement[]; bodies: 
       );
     }
     // Every frame names every ball still on the field (BodiesPayload), so a mesh the frame leaves
-    // out is a ball that has been captured. Nothing else repositions it, so without this it stays
+    // out is a ball that has been captured, or is still aboard the robot. Nothing else repositions it, so without this it stays
     // drawn where it was collected.
     const present = new Set(sampled.map((body) => body.id));
     for (const [id, mesh] of meshes.current) {
@@ -669,6 +680,7 @@ export const FieldContents = memo(function FieldContents({
 }) {
   const tags = contents ? contents.tags : NO_TAGS;
   const elements = contents ? contents.elements : NO_ELEMENTS;
+  const held = contents?.held ?? NO_ELEMENTS;
   // A scene from a server that predates structures carries none; an empty field draws nothing
   // either way, so there is no version to negotiate here.
   const structures = contents?.structures ?? NO_STRUCTURES;
@@ -690,7 +702,7 @@ export const FieldContents = memo(function FieldContents({
         ) : null;
       })}
 
-      <GameElements elements={elements} bodies={bodies} />
+      <GameElements elements={elements} held={held} bodies={bodies} />
 
       <Solids solids={meshes.fixed} />
 

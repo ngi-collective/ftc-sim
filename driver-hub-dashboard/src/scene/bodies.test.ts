@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import simBodiesFrame from '../../../protocol-fixtures/sim-bodies.json';
 import {
   INTERPOLATION_DELAY_MS,
   STALE_FRAME_MS,
@@ -196,6 +197,15 @@ describe('the body buffer', () => {
  * frame rather than a broken one.
  */
 describe('the pivot angles in the body buffer', () => {
+  it('come out of a frame the server really sent under the names the scene uses', () => {
+    // Every other frame here is written by this file, so all of them would agree with a buffer
+    // that read a key the server never sends.
+    const buffer = createBodyBuffer();
+    buffer.accept(simBodiesFrame.payload);
+    const angles = buffer.samplePivots(simBodiesFrame.payload.timestampMillis);
+    expect([...angles.keys()].sort()).toEqual(['HIVE BLUE', 'HIVE RED']);
+  });
+
   const frame = (
     timestampMillis: number,
     bodies: SimBody[],
@@ -209,8 +219,8 @@ describe('the pivot angles in the body buffer', () => {
 
   it('draws a hinge between the two frames that straddle the sampled moment', () => {
     const buffer = createBodyBuffer();
-    buffer.accept(frame(1000, [], [{ name: 'HIVE RED', angleRadians: 0 }]));
-    buffer.accept(frame(1020, [], [{ name: 'HIVE RED', angleRadians: 1 }]));
+    buffer.accept(frame(1000, [], [{ structureName: 'HIVE RED', angleRadians: 0 }]));
+    buffer.accept(frame(1020, [], [{ structureName: 'HIVE RED', angleRadians: 1 }]));
 
     // The same interpolation the balls get, for the same reason: frames arrive at 50 Hz and the
     // display refreshes faster, so a HIVE drawn from the newest frame alone visibly steps.
@@ -227,14 +237,14 @@ describe('the pivot angles in the body buffer', () => {
     // both would be drawn swinging through states neither is in.
     buffer.accept(
       frame(1000, [], [
-        { name: 'HIVE BLUE', angleRadians: 1 },
-        { name: 'HIVE RED', angleRadians: 0 },
+        { structureName: 'HIVE BLUE', angleRadians: 1 },
+        { structureName: 'HIVE RED', angleRadians: 0 },
       ]),
     );
     buffer.accept(
       frame(1020, [], [
-        { name: 'HIVE RED', angleRadians: 0.2 },
-        { name: 'HIVE BLUE', angleRadians: 0.8 },
+        { structureName: 'HIVE RED', angleRadians: 0.2 },
+        { structureName: 'HIVE BLUE', angleRadians: 0.8 },
       ]),
     );
 
@@ -246,14 +256,14 @@ describe('the pivot angles in the body buffer', () => {
 
   it('reports a HIVE that has only just started tipping at the angle it actually has', () => {
     const buffer = createBodyBuffer();
-    buffer.accept(frame(1000, [], [{ name: 'HIVE RED', angleRadians: 0.3 }]));
+    buffer.accept(frame(1000, [], [{ structureName: 'HIVE RED', angleRadians: 0.3 }]));
     // The blue HIVE was still when the older frame was sent, so it appears in the newer one alone.
     // Interpolated from an angle that does not exist, it is drawn at NaN — which is to say not
     // drawn at all, along with every tag bolted to it.
     buffer.accept(
       frame(1020, [], [
-        { name: 'HIVE RED', angleRadians: 0.5 },
-        { name: 'HIVE BLUE', angleRadians: 0.05 },
+        { structureName: 'HIVE RED', angleRadians: 0.5 },
+        { structureName: 'HIVE BLUE', angleRadians: 0.05 },
       ]),
     );
 
@@ -262,7 +272,7 @@ describe('the pivot angles in the body buffer', () => {
 
   it('counts a frame that carries only a swinging HIVE as the server having spoken', () => {
     const buffer = createBodyBuffer();
-    buffer.accept(frame(1000, [], [{ name: 'HIVE RED', angleRadians: 0.4 }]));
+    buffer.accept(frame(1000, [], [{ structureName: 'HIVE RED', angleRadians: 0.4 }]));
 
     // Every ball has come to rest and the HIVE is still moving, so the frame has no bodies in it.
     // Read as silence — which is what an empty sample() used to mean — the render loop falls back

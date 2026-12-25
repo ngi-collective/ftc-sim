@@ -116,45 +116,25 @@ public final class BioBuzzHive {
     /**
      * What it takes to tip a HIVE: the restoring torque holding it against a stop.
      *
-     * <p>Manual &sect;9.6: "Each HIVE is bi-stable and will hold its position until enough POLLEN
-     * or NECTAR are LAUNCHED into the upwards-facing CELL." So this number is the whole game
-     * mechanic, and the manual never prints it. What the manual does print are two bounds that
-     * bracket it, and this sits between them:</p>
+     * <p>Fitted to FIRST's own calibration. The Event Field Setup Guide (V1.0, &sect;12.3) has field
+     * staff add washers to each CELL until eight POLLEN tip it, or three NECTAR and three POLLEN,
+     * and one POLLEN fewer does not, with the last ball tossed in. Every figure from 0.52 to 0.56
+     * comes close and 0.54 meets all four of the guide's "Necessary" rows, whether the last ball
+     * drops 5&nbsp;cm or 30. {@code HiveTipTest} runs that table.</p>
      *
-     * <ul>
-     *   <li><b>Above 0.34.</b> A MATCH stages three NECTAR in each upward-facing CELL
-     *       (&sect;10.3.1) and the field then stands there until a ROBOT does something. A ball
-     *       settles about 0.24&nbsp;m horizontally from the axis, so three NECTAR weigh
-     *       0.34&nbsp;N&nbsp;m on it, and a HIVE that tipped under its own staging would be a
-     *       simulator nobody could set a match up in.</li>
-     *   <li><b>Below 1.1.</b> A TIP is worth {@link BioBuzzScore#POINTS_PER_TIP} against
-     *       {@link BioBuzzScore#POINTS_PER_ELEMENT} apiece for what is left in a CELL, so ten
-     *       elements is the break-even: a HIVE that took more than that would make tipping
-     *       strictly worse than filling, and the manual's own overview has ROBOTS tipping inside
-     *       a 30-second AUTO.</li>
-     * </ul>
-     *
-     * <p>0.6 leaves the staged NECTAR holding with three fifths to spare, and tips on five more
-     * POLLEN dropped in after them &mdash; eight elements in the basket, still fewer than the ten
-     * the TIP is worth. Anyone with a real field can replace the figure in a minute &mdash; put
-     * POLLEN into a raised CELL one at a time and count &mdash; and {@code HiveTipTest} states
-     * what the current one implies rather than enshrining it.</p>
-     *
-     * <p>It is a threshold on <em>arriving</em>, not only on weight, and that is the mechanism the
-     * manual describes rather than an artefact: three NECTAR placed in a CELL stay there, and the
-     * same three dropped from 10&nbsp;cm above its mouth tip it. Once the HIVE leaves its stop the
-     * hold falls away towards the middle while the balls roll outwards as the CELL flattens, so
-     * anything that gets it moving at all takes it the whole way. LAUNCHING is what tips a HIVE
-     * (G417), and this is why.</p>
+     * <p>The guide also prefers, without requiring, that the last ball tip it when gently placed.
+     * This does not: a figure low enough for that lets a tossed ball tip it one early, which the
+     * guide rules out. A real field has the same trade-off and is tuned by hand, so expect one to
+     * differ by a ball.</p>
      */
-    public static final double PIVOT_HOLD_NEWTON_METRES = 0.6;
+    public static final double PIVOT_HOLD_NEWTON_METRES = 0.54;
 
     /**
      * Its moment of inertia about that axis, which is what sets how long a tip takes.
      *
      * <p>Not the real HIVE's. A real one carries its weight on the pivot &mdash; it has to, or the
      * 5.53&nbsp;in its CELLs hang off the axis would make a gravity well several joules deep that
-     * no number of 22&nbsp;g balls could ever lift it out of. What is modelled here is the
+     * no number of 25&nbsp;g balls could ever lift it out of. What is modelled here is the
      * <em>effective</em> pivot: gravity carried by the axis, one hold torque, and this, tuned so
      * that a tip takes the better part of a second. That matters because the manual warns that
      * "LAUNCHING at the downward-facing CELL while a HIVE is tipping may disrupt its movement",

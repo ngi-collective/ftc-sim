@@ -647,6 +647,12 @@ export interface SceneStructure {
 export interface ScenePayload {
   tags: SceneTag[];
   elements: SceneElement[];
+  /**
+   * The balls aboard the robot, which are not on the field and so are not drawn. Listed so that
+   * one has a colour and a radius when it is launched and {@link SimBodies} starts naming its id;
+   * the positions here mean nothing. Absent from a server that predates storage.
+   */
+  held?: SceneElement[];
   structures: SceneStructure[];
 }
 
@@ -668,7 +674,7 @@ export interface SimBody {
 }
 
 /**
- * How far one pivoting structure has swung, right now. Java {@code BodiesPayload.Pivot}.
+ * How far one pivoting structure has swung, right now. Java {@code BodiesPayload.Tip}.
  *
  * <p>Keyed by structure name, not by index, because there are two tipping HIVEs and the name is
  * the stable thing — {@code sim/scene} does not promise list order. The angle is absolute in the
@@ -676,7 +682,7 @@ export interface SimBody {
  * accumulated.</p>
  */
 export interface SimPivot {
-  name: string;
+  structureName: string;
   angleRadians: number;
 }
 

@@ -10,13 +10,19 @@ import {
   SERVO_TYPES,
   VOLUME_EXTENTS,
   VOLUME_OFFSETS,
+  STORAGE_DEVICES,
   addDevice,
   blockFields,
   blockName,
   devicesOf,
+  disableIntake,
   disablePinpoint,
+  disableStorage,
+  enableIntake,
   enablePinpoint,
+  enableStorage,
   fromDocument,
+  intakeFields,
   newRobot,
   problems,
   removeDevice,
@@ -26,7 +32,11 @@ import {
   setDeviceField,
   setDeviceType,
   setDeviceVolumeField,
+  setIntakeField,
+  setStorageDevice,
   setTopLevel,
+  storageChoices,
+  storageDevice,
   toDocument,
   type BuilderState,
   type DeviceKind,
@@ -40,11 +50,12 @@ import type { ConfigRecord, ConfigSetup } from '../protocol';
  *
  * <p>Devices only, deliberately. Motors, servos and sensors are what change between one build of a
  * robot and the next, and so are the singletons the file keeps as blocks of their own: the IMU,
- * the webcam and where it is mounted, and the goBILDA Pinpoint and its pods. A device's name is
+ * the webcam and where it is mounted, the goBILDA Pinpoint and its pods, and the intake with the
+ * storage behind it. A device's name is
  * what an OpMode asks {@code hardwareMap} for, so a misspelling here is the bug a driver hits at
  * INIT. The chassis's size and mass are here too, since a new robot is a new box. The
- * drivetrain's physics are numbers measured once and edited in the file. The page carries them through untouched, along with every other block it does not
- * draw, so a save never loses them.</p>
+ * drivetrain's physics are numbers measured once and edited in the file. The page carries them
+ * through untouched, along with every other block it does not draw, so a save never loses them.</p>
  *
  * <p>Nothing is written until {@code save}. The server then runs the simulator's own loader over
  * the document before it replaces the file, and a refusal comes back here with the loader's
@@ -278,14 +289,15 @@ export const ConfigBuilder = memo(function ConfigBuilder({
             />
           </Field>
           <div style={{ color: '#5f7a5f', marginTop: 8, lineHeight: 1.5 }}>
-            Drivetrain{state.document.intake ? ', intake' : ''} and launcher numbers are
-            kept as they are in the file. Edit them there.
+            Drivetrain and launcher numbers are kept as they are in the file. Edit them there.
           </div>
         </section>
 
         <ChassisSection chassis={blockFields(state, 'chassis')} setState={setState} />
         <CameraSection camera={blockFields(state, 'camera')} setState={setState} />
         <PinpointSection pinpoint={blockFields(state, 'pinpoint')} setState={setState} />
+
+        <IntakeSection state={state} setState={setState} />
 
         <DeviceSection
           kind="motor"
@@ -660,6 +672,122 @@ function PinpointSection({ pinpoint, setState }: { pinpoint: Record<string, unkn
               title="The Y pod counts down when the robot strafes left."
             >
               y reversed
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+const STORAGE_LABEL = { intakeDevice: 'intake', feederDevice: 'feeder', launcher: 'launcher' };
+
+const STORAGE_TITLE = {
+  intakeDevice: 'Balls are collected only while this runs inward.',
+  feederDevice: 'Sends the balls it holds to the launcher, one at a time, while it runs forward.',
+  launcher: 'The motor whose launcher the balls are fed to.',
+};
+
+/**
+ * The intake: the box that takes balls off the field and, if the robot keeps them, the storage
+ * behind it. See {@code docs/adr/0010-held-balls-leave-the-world.md}.
+ */
+function IntakeSection({ state, setState }: { state: BuilderState; setState: SetState }) {
+  const intake = blockFields(state, 'intake');
+  const mouth = intakeFields(state, 'mouth') ?? {};
+  const storage = intakeFields(state, 'storage');
+  const canStore = storageChoices(state, 'launcher').length > 0;
+  return (
+    <section style={card} aria-label="intake">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <span style={{ ...railHeading, margin: 0 }}>intake</span>
+        {intake ? (
+          <button style={{ ...chip, marginLeft: 'auto' }} onClick={() => setState(disableIntake)}>
+            remove intake
+          </button>
+        ) : (
+          <button style={chip} onClick={() => setState(enableIntake)}>
+            + add intake
+          </button>
+        )}
+      </div>
+      {!intake && <div style={{ color: '#555' }}>none: the robot collects no balls</div>}
+      {intake && (
+        <div
+          style={geometryRow}
+          title="The box that collects any ball reaching into it: its centre from the robot's centre and the floor, and its size."
+        >
+          <span style={{ color: '#5f7a5f', fontSize: 11 }}>mouth</span>
+          {[...VOLUME_OFFSETS, ...VOLUME_EXTENTS].map((field) => (
+            <NumberField
+              key={field}
+              label={MOUNT_LABEL[field]}
+              value={mouth[field]}
+              onChange={(v) => setState((s) => setIntakeField(s, 'mouth', field, v))}
+            />
+          ))}
+        </div>
+      )}
+      {intake && !storage && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+          <button style={chip} disabled={!canStore} onClick={() => setState(enableStorage)}>
+            + add storage
+          </button>
+          <span style={{ color: '#5f7a5f' }}>
+            {canStore
+              ? 'without it, collected balls are gone for good'
+              : 'storage feeds a launcher, and this robot has none; add a launchers block to the file first'}
+          </span>
+        </div>
+      )}
+      {storage && (
+        <>
+          <div style={geometryRow}>
+            {STORAGE_DEVICES.map((field) => {
+              const chosen = storageDevice(state, field);
+              const choices = storageChoices(state, field);
+              if (chosen && !choices.includes(chosen)) choices.push(chosen);
+              return (
+                <label key={field} style={{ color: '#5f7a5f', fontSize: 11 }} title={STORAGE_TITLE[field]}>
+                  {STORAGE_LABEL[field]}{' '}
+                  <select
+                    aria-label={`storage ${STORAGE_LABEL[field]}`}
+                    value={chosen?.id ?? ''}
+                    onChange={(event) => {
+                      const id = Number(event.target.value);
+                      setState((s) => setStorageDevice(s, field, id));
+                    }}
+                    style={smallSelect}
+                  >
+                    {!chosen && (
+                      <option value="" disabled>
+                        (choose)
+                      </option>
+                    )}
+                    {choices.map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+          </div>
+          <div style={geometryRow}>
+            <NumberField
+              label="holds"
+              value={storage.capacity}
+              placeholder="4"
+              onChange={(v) => setState((s) => setIntakeField(s, 'storage', 'capacity', v === null ? undefined : v))}
+            />
+            <NumberField
+              label="s per ball"
+              value={storage.secondsPerBall}
+              onChange={(v) => setState((s) => setIntakeField(s, 'storage', 'secondsPerBall', v))}
+            />
+            <button style={{ ...chip, marginLeft: 'auto' }} onClick={() => setState(disableStorage)}>
+              remove storage
             </button>
           </div>
         </>

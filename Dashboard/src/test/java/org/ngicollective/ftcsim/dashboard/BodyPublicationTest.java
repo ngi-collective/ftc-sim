@@ -260,8 +260,54 @@ class BodyPublicationTest {
         assertEquals(1, camera.scene().elements().size(), "the camera still sees the captured ball");
     }
 
-    /** A four-wheeled chassis with a mouth across its nose, 0.24 m out, and nothing else. */
+    /**
+     * A ball aboard the robot is on no list of what is on the field, but a browser has to have
+     * been told its colour and radius before {@code sim/bodies} can start naming it.
+     */
+    @Test
+    void aPreloadedBallIsDescribedBeforeItIsLaunchedAndIsBackAboardAfterInit() {
+        RobotConfig storing = pickupRobot(", \"storage\": { \"intakeDevice\": \"FL\","
+                + " \"feederDevice\": \"BL\", \"launcher\": \"FR\", \"secondsPerBall\": 0.2 }");
+        List<FakeHardwareMap> built = new ArrayList<>();
+        SimulatedScene field = new SimulatedScene(Collections.emptyList(),
+                Collections.singletonList(BioBuzzElements.pollen(1.2, 0.6)))
+                .withPreloads(Collections.singletonList(BioBuzzElements.redNectar(0.0, 0.0)));
+        ticks = new ManualTicks();
+        OpModeInfo info = new OpModeInfo(
+                "Ticking TeleOp", "", "TeleOp", TickingTeleOp.class.getName());
+        backend = new LocalDashboardBackend(pickupShowing(field, storing, built),
+                Collections.singletonList(new OpModeEntry(info, TickingTeleOp::new)), ticks);
+        backend.subscribeBodies(published::add);
+
+        ScenePayload scene = backend.scene();
+        assertEquals(1, scene.elements.size(), "a held ball is not on the field");
+        assertEquals(1, scene.held.size());
+        assertEquals("RED NECTAR", scene.held.get(0).name);
+
+        FakeHardwareMap hardware = built.get(built.size() - 1);
+        hardware.motor("BL").setPower(1.0);
+        ticks.pump();
+        ticks.pump();
+
+        assertTrue(backend.scene().held.isEmpty());
+        List<BodiesPayload.Body> bodies = published.get(published.size() - 1).bodies;
+        assertEquals(scene.held.get(0).id, bodies.get(bodies.size() - 1).id,
+                "the launched ball has to be the one the browser was told about");
+
+        backend.initOpMode(TickingTeleOp.class.getName());
+        assertEquals(1, backend.scene().held.size(), "INIT sets the match up again");
+    }
+
     private RobotConfig pickupRobot() {
+        return pickupRobot("");
+    }
+
+    /**
+     * A four-wheeled chassis with a mouth across its nose, 0.24 m out, and a launcher there too.
+     *
+     * @param storage what else goes in the {@code intake} block, comma first
+     */
+    private RobotConfig pickupRobot(String storage) {
         String json = "{\n"
                 + "  \"version\": 1,\n"
                 + "  \"name\": \"Pickup\",\n"
@@ -287,7 +333,13 @@ class BodyPublicationTest {
                 + "  },\n"
                 + "  \"intake\": { \"mouth\": { \"forwardMetres\": 0.24, \"leftMetres\": 0.0,"
                 + " \"heightMetres\": 0.04, \"lengthMetres\": 0.08, \"widthMetres\": 0.24,"
-                + " \"tallMetres\": 0.10 } }\n"
+                + " \"tallMetres\": 0.10 }" + storage + " },\n"
+                + "  \"launchers\": { \"FR\": { \"wheelRadiusMetres\": 0.05,"
+                + " \"transferEfficiency\": 0.5, \"spinUpSeconds\": 1.0,"
+                + " \"exitYawDegrees\": 0.0, \"exitPitchDegrees\": 45.0,"
+                + " \"mouth\": { \"forwardMetres\": 0.24, \"leftMetres\": 0.0,"
+                + " \"heightMetres\": 0.04, \"lengthMetres\": 0.08, \"widthMetres\": 0.24,"
+                + " \"tallMetres\": 0.10 } } }\n"
                 + "}\n";
         try {
             Path file = configDirectory.resolve("pickup.json");
@@ -325,14 +377,14 @@ class BodyPublicationTest {
         };
     }
 
-    /** Six POLLEN dropped into red's raised CELL, which is enough to tip it. */
+    /** Eight POLLEN dropped into red's raised CELL, which is enough to tip it. */
     private static List<GameElement> tippingLoad() {
         Pose3d cell = BioBuzzHive.cell(BioBuzzField.RED_AUDIENCE,
                 BioBuzzField.HiveTip.AUDIENCE_UP, BioBuzzField.HiveTip.AUDIENCE_DOWN);
         Vec3 mouth = cell.position()
                 .plus(cell.forward().scaled(BioBuzzHive.CELL_DEPTH_METRES / 2.0));
-        List<GameElement> balls = new ArrayList<>(6);
-        for (int ball = 0; ball < 6; ball++) {
+        List<GameElement> balls = new ArrayList<>(8);
+        for (int ball = 0; ball < 8; ball++) {
             Vec3 at = mouth.plus(cell.left().scaled(((ball % 3) - 1) * 0.12))
                     .plus(new Vec3(0.0, 0.0, 0.10 + 0.09 * (ball / 3)));
             balls.add(BioBuzzElements.pollenAt(at.x(), at.y(), at.z()));

@@ -8,7 +8,9 @@ import org.ngicollective.ftcsim.sim.RobotConfig;
 import org.ngicollective.ftcsim.sim.SensorConfig;
 import org.ngicollective.ftcsim.sim.VolumeConfig;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The balls on the field, and what happens to them.
@@ -166,6 +168,33 @@ public interface FieldPhysics {
     List<GameElement> capture(VolumeConfig volume);
 
     /**
+     * Takes balls reaching into a box bolted to the robot aboard it, until it holds
+     * {@code capacity}.
+     *
+     * <p>Off the field like a {@link #capture}, but kept: each joins the back of {@link #held()}
+     * under its own id, for {@link #feed} to put back. A ball that was just fed is left alone
+     * until it has got clear of the robot's mouths, or an intake beside the flywheel would snatch
+     * back every shot.</p>
+     */
+    void stow(VolumeConfig mouth, int capacity);
+
+    /**
+     * Puts the ball that has been held longest back on the field, in the mouth of the launcher
+     * {@code motorName} spins, moving with the robot.
+     *
+     * <p>What happens to it there is the wheel's business: at speed it is thrown on the next step,
+     * and at a standstill it drops out.</p>
+     *
+     * @return false, with the ball still held, when there is none or no room for it: another ball
+     *     is in the way, which the wheel then throws first, or the mouth is up against a wall
+     * @throws IllegalArgumentException if no launcher is driven by that motor
+     */
+    boolean feed(String motorName);
+
+    /** The balls aboard the robot, by id, the next to be fed first. On no other list here. */
+    Map<Integer, GameElement> held();
+
+    /**
      * Releases this world.
      *
      * <p>Worth having rather than left to the garbage collector because a dashboard session builds
@@ -186,8 +215,21 @@ public interface FieldPhysics {
      */
     static FieldPhysics of(List<GameElement> arrangement, List<Structure> structures,
                            FieldConfig field, RobotConfig robot) {
+        return of(arrangement, Collections.<GameElement>emptyList(), structures, field, robot);
+    }
+
+    /**
+     * The same, with {@code preloads} already aboard the robot.
+     *
+     * <p>As many as it has room for. A scenario describes a match and not a robot, so a robot
+     * that holds fewer, or none at all, starts with what it can carry.</p>
+     */
+    static FieldPhysics of(List<GameElement> arrangement, List<GameElement> preloads,
+                           List<Structure> structures, FieldConfig field, RobotConfig robot) {
+        int room = robot == null || robot.storage() == null ? 0 : robot.storage().capacity();
+        List<GameElement> aboard = preloads.subList(0, Math.min(room, preloads.size()));
         try {
-            return new OdeFieldPhysics(arrangement, structures, field, robot);
+            return new OdeFieldPhysics(arrangement, aboard, structures, field, robot);
         } catch (NoClassDefFoundError absent) {
             // Said once, loudly, and then the simulator carries on: the balls are where the
             // scenario put them and nothing can move them. Anyone who dropped the jar on purpose
@@ -196,7 +238,7 @@ public interface FieldPhysics {
             System.err.println("[physics] ode4j is not on the classpath (" + absent.getMessage()
                     + "); the balls on the field will not move. Add org.ode4j:core to"
                     + " TestFramework's dependencies to simulate them.");
-            return new StillFieldPhysics(arrangement, field, robot);
+            return new StillFieldPhysics(arrangement, aboard, field, robot);
         }
     }
 }

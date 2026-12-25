@@ -73,6 +73,9 @@ public final class MechanismModel {
     private final List<MotorState> motors = new ArrayList<>();
     private final VolumeConfig intakeMouth;
 
+    /** What keeps the balls the mouth collects, or null when they are simply removed. */
+    private final Store store;
+
     /**
      * Resolves every declared mechanism and sensor to the simulated device it names.
      *
@@ -82,6 +85,7 @@ public final class MechanismModel {
      */
     public MechanismModel(RobotConfig robot, FakeHardwareMap hardware) {
         this.intakeMouth = robot.intakeMouth();
+        this.store = robot.storage() == null ? null : new Store(robot, hardware);
         for (Map.Entry<String, ServoConfig> entry : robot.servos().entrySet()) {
             ServoConfig servo = entry.getValue();
             if (!servo.sweepsBalls()) {
@@ -151,13 +155,18 @@ public final class MechanismModel {
      * whole question. Reading {@code getVelocity()} and not {@code demandedVelocity()} is what
      * makes a shot fired during spin-up fall short, the same rule {@link DriveModel} follows for
      * the wheels.</p>
+     *
+     * @param seconds how long the coming step is, which is what the feeder is timed by
      */
-    public void applyMechanisms(FieldPhysics physics) {
+    public void applyMechanisms(FieldPhysics physics, double seconds) {
         for (Sweep sweep : sweeps) {
             physics.setSweepPower(sweep.name, sweep.servo.state().getPhysicalPower());
         }
         for (Launch launch : launches) {
             physics.setLauncherSpeed(launch.motorName, launch.surfaceMetresPerSecond());
+        }
+        if (store != null) {
+            store.feed(physics, seconds);
         }
     }
 
@@ -179,12 +188,19 @@ public final class MechanismModel {
      * <p>Collected means removed: a ball the mouth captured is gone from the field, so a camera
      * pointed at the intake watches it vanish, which is exactly what an autonomous pickup's
      * confirmation is looking for.</p>
+     *
+     * <p>A robot with storage collects only while its intake is running inward and only until it
+     * is full, and what it collects it can feed back out.</p>
      */
-    public List<GameElement> capture(FieldPhysics physics) {
+    public void capture(FieldPhysics physics) {
         if (intakeMouth == null || physics == null) {
-            return Collections.emptyList();
+            return;
         }
-        return physics.capture(intakeMouth);
+        if (store == null) {
+            physics.capture(intakeMouth);
+        } else if (store.intake.turningForward()) {
+            physics.stow(intakeMouth, store.config.capacity());
+        }
     }
 
     /** Whether this robot has anything for either direction to do. */
@@ -201,6 +217,53 @@ public final class MechanismModel {
                     + " map; the configured names are " + hardware.devices().keySet());
         }
         return device;
+    }
+
+    /** What runs the robot's storage: the device that fills it and the one that empties it. */
+    private static final class Store {
+
+        private final StorageConfig config;
+        private final Shaft intake;
+        private final Shaft feeder;
+
+        /** Seconds since a ball was last fed. Starts long enough ago that the first may go now. */
+        private double sinceLastFed = Double.POSITIVE_INFINITY;
+
+        Store(RobotConfig robot, FakeHardwareMap hardware) {
+            this.config = robot.storage();
+            this.intake = shaft(robot, hardware, config.intakeDevice(), "runs the intake");
+            this.feeder = shaft(robot, hardware, config.feederDevice(), "feeds the launcher");
+        }
+
+        void feed(FieldPhysics physics, double seconds) {
+            sinceLastFed += seconds;
+            // Half a tick of slack, or rounding in the sum would cost a whole extra tick.
+            if (feeder.turningForward() && sinceLastFed >= config.secondsPerBall() - seconds / 2.0
+                    && physics.feed(config.launcher())) {
+                sinceLastFed = 0.0;
+            }
+        }
+
+        private static Shaft shaft(RobotConfig robot, FakeHardwareMap hardware, String name,
+                                   String because) {
+            final MotorConfig motor = robot.motors().get(name);
+            if (motor == null) {
+                final FakeCRServo servo = require(hardware, name, FakeCRServo.class,
+                        because + ", so it must be a continuous-rotation servo");
+                return () -> servo.state().getPhysicalPower() > 0.0;
+            }
+            final MotorState state = require(hardware, name, FakeDcMotorEx.class,
+                    because + ", so it must be a motor").state();
+            // Mirrored for the reason Launch gives: a gearbox bolted on facing the other way and
+            // never set to REVERSE runs its mechanism backwards.
+            return () -> (motor.mirrored() ? -state.getVelocity() : state.getVelocity()) > 0.0;
+        }
+    }
+
+    /** Whether a mechanism is moving the way that takes a ball further into the robot. */
+    private interface Shaft {
+
+        boolean turningForward();
     }
 
     /** One sweeping surface and the servo whose shaft runs it. */

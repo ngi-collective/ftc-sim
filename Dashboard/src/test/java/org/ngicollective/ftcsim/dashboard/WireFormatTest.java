@@ -395,6 +395,7 @@ class WireFormatTest {
 
         Envelope frame = protocol().envelope("sim", "scene", new ScenePayload(
                 Collections.singletonList(tag), Collections.<ScenePayload.Element>emptyList(),
+                Collections.<ScenePayload.Element>emptyList(),
                 Collections.<ScenePayload.Structure>emptyList()));
 
         assertEquals(ProtocolFixtures.payload("sim-scene").getAsJsonArray("tags").get(0),
@@ -417,12 +418,16 @@ class WireFormatTest {
 
         Envelope frame = protocol().envelope("sim", "scene", new ScenePayload(
                 Collections.<ScenePayload.Tag>emptyList(), Collections.singletonList(pollen),
+                Collections.singletonList(pollen),
                 Collections.<ScenePayload.Structure>emptyList()));
 
         assertEquals(new JsonParser().parse("{\"id\":2,\"name\":\"POLLEN\",\"x\":0.3,\"y\":-0.45,"
                         + "\"z\":0.0381,\"radiusMetres\":0.0381,"
                         + "\"red\":255,\"green\":214,\"blue\":0}"),
                 onTheWire(frame).getAsJsonObject("payload").getAsJsonArray("elements").get(0));
+        assertEquals(onTheWire(frame).getAsJsonObject("payload").getAsJsonArray("elements"),
+                onTheWire(frame).getAsJsonObject("payload").getAsJsonArray("held"),
+                "a ball aboard the robot is described the same way");
     }
 
     /**
@@ -558,7 +563,8 @@ class WireFormatTest {
                     structure.get("name").getAsString(), solids,
                     pivotIn(structure)));
         }
-        return new ScenePayload(tags, elements, structures);
+        return new ScenePayload(tags, elements,
+                Collections.<ScenePayload.Element>emptyList(), structures);
     }
 
     /**

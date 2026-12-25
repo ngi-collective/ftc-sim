@@ -14,6 +14,7 @@ import org.ngicollective.ftcsim.sim.LauncherConfig;
 import org.ngicollective.ftcsim.sim.Pose2d;
 import org.ngicollective.ftcsim.sim.RobotConfig;
 import org.ngicollective.ftcsim.sim.SensorConfig;
+import org.ngicollective.ftcsim.sim.StorageConfig;
 import org.ngicollective.ftcsim.sim.ServoConfig;
 import org.ngicollective.ftcsim.sim.VolumeConfig;
 import org.ode4j.math.DMatrix3;
@@ -29,6 +30,7 @@ import org.ode4j.ode.DJoint;
 import org.ode4j.ode.DHingeJoint;
 import org.ode4j.ode.DJointGroup;
 import org.ode4j.ode.DMass;
+import org.ode4j.ode.DMisc;
 import org.ode4j.ode.DRay;
 import org.ode4j.ode.DSpace;
 import org.ode4j.ode.DSphere;
@@ -94,19 +96,6 @@ final class OdeFieldPhysics implements FieldPhysics {
 
     /** Standard gravity, downward along field {@code -Z}. */
     private static final double GRAVITY_METRES_PER_SECOND_SQUARED = -9.806;
-
-    /**
-     * Nominal ball density, for want of a published mass.
-     *
-     * <p>The game manual gives BioBuzz ball diameters but not their weights, so this is an
-     * estimate for a hollow plastic ball: 71&nbsp;mm of POLLEN comes out at 22&nbsp;g and
-     * 91&nbsp;mm of NECTAR at 47&nbsp;g, both in the right part of the range for something a robot
-     * flings across a field. Nothing observable today depends on the exact figure &mdash; the robot
-     * is kinematic, so it pushes with infinite authority, and rolling resistance decelerates a ball
-     * independently of its mass &mdash; but ball-on-ball collisions do, and a measured mass belongs
-     * here the day somebody puts one on a scale.</p>
-     */
-    private static final double BALL_DENSITY_KILOGRAMS_PER_CUBIC_METRE = 120.0;
 
     /** Friction between a ball and anything else: foam tile, polycarbonate wall, robot bumper. */
     private static final double FRICTION = 0.6;
@@ -222,6 +211,12 @@ final class OdeFieldPhysics implements FieldPhysics {
      */
     private boolean movedLastTick;
 
+    /** The balls aboard the robot, by id, next out first. They have no body until they are fed. */
+    private final Map<Integer, GameElement> held = new LinkedHashMap<>();
+
+    /** Whether a ball has been fed since the last {@link #advance}, which is a change to report. */
+    private boolean fedSinceAdvance;
+
     /**
      * The beam every distance sensor is measured with, outside the space so the ordinary collision
      * sweep never finds it. Its length and aim are set per reading; see {@link #rangeAlong}.
@@ -242,8 +237,23 @@ final class OdeFieldPhysics implements FieldPhysics {
         OdeHelper.initODE2(0);
     }
 
+    /**
+     * Where this world has got to in the solver's random sequence.
+     *
+     * <p>The solver shuffles its constraints with one generator shared by the whole JVM, so each
+     * world puts its own place back before it steps. Left to run on from whatever world stepped
+     * last, the same shot at the same HIVE tipped it 57 times in 60, and adding an unrelated test
+     * decided whether another one passed. Worlds stepped on two threads at once still share it.</p>
+     */
+    private long solverSeed;
+
     OdeFieldPhysics(List<GameElement> arrangement, List<Structure> structures, FieldConfig field,
                     RobotConfig robot) {
+        this(arrangement, Collections.<GameElement>emptyList(), structures, field, robot);
+    }
+
+    OdeFieldPhysics(List<GameElement> arrangement, List<GameElement> preloads,
+                    List<Structure> structures, FieldConfig field, RobotConfig robot) {
 
         this.robotConfig = robot;
         this.world = OdeHelper.createWorld();
@@ -266,6 +276,9 @@ final class OdeFieldPhysics implements FieldPhysics {
         this.balls = new ArrayList<>(arrangement.size());
         for (int id = 0; id < arrangement.size(); id++) {
             balls.add(new Ball(id, arrangement.get(id)));
+        }
+        for (GameElement preload : preloads) {
+            held.put(arrangement.size() + held.size(), preload);
         }
 
         this.chassis = robot == null ? null : new OdeChassis(world, space, robot, field);
@@ -469,7 +482,9 @@ final class OdeFieldPhysics implements FieldPhysics {
      */
     private void buildLaunchers(RobotConfig configured) {
         for (LauncherConfig launcher : configured.launchers().values()) {
-            launchers.put(launcher.motorName(), new Launcher(launcher));
+            StorageConfig storage = configured.storage();
+            launchers.put(launcher.motorName(), new Launcher(launcher,
+                    storage != null && storage.launcher().equals(launcher.motorName())));
         }
     }
 
@@ -547,9 +562,6 @@ final class OdeFieldPhysics implements FieldPhysics {
             return;
         }
         Pose2d pose = chassis.pose();
-        double cos = Math.cos(pose.heading());
-        double sin = Math.sin(pose.heading());
-        ChassisVelocity carried = chassis.velocity();
 
         for (Launcher launcher : launchers.values()) {
             // A wheel that is stopped, or running the wrong way, throws nothing. Skipped rather
@@ -568,18 +580,12 @@ final class OdeFieldPhysics implements FieldPhysics {
             double flat = exit * Math.cos(pitch);
             double upward = exit * Math.sin(pitch);
 
-            // The mouth's own velocity: the chassis's, plus omega cross r for a mouth held out
-            // ahead of the centre it is spinning about.
-            double alongNose = carried.forwardMetresPerSecond()
-                    - carried.yawRadiansPerSecond() * mouth.leftMetres();
-            double alongLeft = carried.lateralMetresPerSecond()
-                    + carried.yawRadiansPerSecond() * mouth.forwardMetres();
-
-            double velocityX = flat * Math.cos(aim) + alongNose * cos - alongLeft * sin;
-            double velocityY = flat * Math.sin(aim) + alongNose * sin + alongLeft * cos;
+            Vec3 carried = velocityAt(mouth);
+            double velocityX = flat * Math.cos(aim) + carried.x();
+            double velocityY = flat * Math.sin(aim) + carried.y();
 
             for (Ball ball : balls) {
-                if (!ball.inside(pose, mouth)) {
+                if (!ball.inside(pose, mouth) || (launcher.fedOnly && !ball.fed)) {
                     continue;
                 }
                 // Copied out, not held onto. ode4j's getLinearVel() hands back a live view of the
@@ -596,7 +602,7 @@ final class OdeFieldPhysics implements FieldPhysics {
                 // robot. As a force over this step, because that is what a solver takes, and only
                 // the horizontal half of it -- the vertical goes into the tiles through a chassis
                 // this world holds flat, which is what a launcher bolted to a robot standing on
-                // the floor does with it. Worth having even though 22 g at 7 m/s barely moves
+                // the floor does with it. Worth having even though 25 g at 7 m/s barely moves
                 // 14 kg: the force pair is what stays true when somebody bolts this launcher to a
                 // 3 kg robot, and the roller went a year without it.
                 double forceX = ball.mass * (velocityX - wasX) / STEP_SECONDS;
@@ -604,6 +610,34 @@ final class OdeFieldPhysics implements FieldPhysics {
                 chassis.addReaction(-forceX, -forceY,
                         mouth.forwardMetres(), mouth.leftMetres());
             }
+        }
+    }
+
+    /**
+     * How fast a mechanism bolted to the robot is moving over the field: the chassis's own
+     * velocity, plus omega cross r for one held out from the centre it is spinning about.
+     */
+    private Vec3 velocityAt(VolumeConfig mechanism) {
+        ChassisVelocity carried = chassis.velocity();
+        double cos = Math.cos(chassis.pose().heading());
+        double sin = Math.sin(chassis.pose().heading());
+        double alongNose = carried.forwardMetresPerSecond()
+                - carried.yawRadiansPerSecond() * mechanism.leftMetres();
+        double alongLeft = carried.lateralMetresPerSecond()
+                + carried.yawRadiansPerSecond() * mechanism.forwardMetres();
+        return new Vec3(alongNose * cos - alongLeft * sin, alongNose * sin + alongLeft * cos, 0.0);
+    }
+
+    /** Lets a fed ball be an ordinary one again once it has left the robot's mouths. */
+    private void releaseFedBalls() {
+        for (Ball ball : balls) {
+            if (!ball.fed) {
+                continue;
+            }
+            Pose2d pose = chassis.pose();
+            ball.fed = ball.inside(pose, robotConfig.intakeMouth())
+                    || ball.inside(pose,
+                            launchers.get(robotConfig.storage().launcher()).mouth);
         }
     }
 
@@ -731,7 +765,8 @@ final class OdeFieldPhysics implements FieldPhysics {
         // to know. The baseline only moves when something actually did, so a ball creeping by less
         // than the threshold per tick still gets reported once its creep adds up -- rebasing every
         // tick would let a slow drift go unpublished forever.
-        boolean moved = false;
+        boolean moved = fedSinceAdvance;
+        fedSinceAdvance = false;
         for (Ball ball : balls) {
             if (ball.movedFromBaseline()) {
                 moved = true;
@@ -771,13 +806,18 @@ final class OdeFieldPhysics implements FieldPhysics {
         driveLaunchers();
         driveHinges();
         space.collide(null, this::resolve);
+        DMisc.dRandSetSeed(solverSeed);
         world.quickStep(STEP_SECONDS);
+        solverSeed = DMisc.dRandGetSeed();
         contactGroup.empty();
 
         // After the step, because a stop is satisfied by the solver and not before it: asking
         // beforehand reads the angle the HIVE had when it was still a degree short of its damper.
         for (Hinge hinge : hinges) {
             hinge.note();
+        }
+        if (chassis != null && robotConfig.storage() != null) {
+            releaseFedBalls();
         }
     }
 
@@ -981,6 +1021,88 @@ final class OdeFieldPhysics implements FieldPhysics {
         return Collections.unmodifiableList(captured);
     }
 
+    @Override
+    public void stow(VolumeConfig mouth, int capacity) {
+        if (chassis == null) {
+            return;
+        }
+        Pose2d pose = chassis.pose();
+        for (int i = 0; i < balls.size() && held.size() < capacity; ) {
+            Ball ball = balls.get(i);
+            if (!ball.fed && ball.inside(pose, mouth)) {
+                held.put(ball.id, ball.element());
+                ball.remove();
+                balls.remove(i);
+                movedLastTick = true;
+            } else {
+                i++;
+            }
+        }
+    }
+
+    @Override
+    public boolean feed(String motorName) {
+        Launcher launcher = launcher(motorName);
+        if (held.isEmpty()) {
+            return false;
+        }
+        int id = held.keySet().iterator().next();
+        GameElement next = held.get(id);
+        Vec3 at = RobotFrame.feedPoint(chassis.pose(), launcher.mouth, next.radiusMetres());
+        boolean clear = !insideTheField(at, next.radiusMetres());
+        for (Ball ball : balls) {
+            // Two balls started inside one another are fired apart by the solver, so one that is
+            // in the way holds up the queue until the wheel has thrown it. That includes a loose
+            // ball the robot has no room for: the wheel is touching it, and if only fed balls went
+            // it would sit there and block every shot.
+            if (ball.element().centre().minus(at).length()
+                    < ball.radius() + next.radiusMetres()) {
+                ball.fed = true;
+                clear = false;
+            }
+        }
+        if (!clear) {
+            return false;
+        }
+        held.remove(id);
+        Ball ball = new Ball(id, next.movedTo(at));
+        Vec3 carried = velocityAt(launcher.mouth);
+        ball.launch(carried.x(), carried.y(), 0.0);
+        ball.fed = true;
+        balls.add(ball);
+        fedSinceAdvance = true;
+        return true;
+    }
+
+    /**
+     * Whether a ball put here would overlap a wall, the floor or a structure. A mouth sticks out
+     * past the chassis, so with the robot's nose on the perimeter it is inside the wall, and a
+     * ball started there comes out on the far side.
+     */
+    private boolean insideTheField(Vec3 at, double radius) {
+        DSphere probe = OdeHelper.createSphere(radius);
+        probe.setPosition(at.x(), at.y(), at.z());
+        boolean[] inside = {false};
+        probe.collide2(space, inside, (data, one, other) -> {
+            DGeom hit = one == probe ? other : one;
+            if (hit.getBody() == chassis.body() || hit instanceof DSphere) {
+                return;
+            }
+            int found = OdeHelper.collide(probe, hit, MAX_CONTACTS, contacts.getGeomBuffer());
+            for (int i = 0; i < found; i++) {
+                // A millimetre, so that resting on the tiles does not count.
+                inside[0] |= contacts.get(i).getContactGeom().depth > 1e-3;
+            }
+        });
+        probe.destroy();
+        return inside[0];
+    }
+
+    @Override
+    public Map<Integer, GameElement> held() {
+        return Collections.unmodifiableMap(held);
+    }
+
     /**
      * Casts the sensor's beam as an ODE ray and reports what it hits first.
      *
@@ -1083,12 +1205,16 @@ final class OdeFieldPhysics implements FieldPhysics {
 
     @Override
     public void setLauncherSpeed(String motorName, double surfaceMetresPerSecond) {
+        launcher(motorName).surfaceMetresPerSecond = surfaceMetresPerSecond;
+    }
+
+    private Launcher launcher(String motorName) {
         Launcher launcher = launchers.get(motorName);
         if (launcher == null) {
             throw new IllegalArgumentException("no launcher is driven by a motor named \""
                     + motorName + "\"; the ones this robot declares are " + launchers.keySet());
         }
-        launcher.surfaceMetresPerSecond = surfaceMetresPerSecond;
+        return launcher;
     }
 
     /**
@@ -1106,7 +1232,15 @@ final class OdeFieldPhysics implements FieldPhysics {
         private final double exitPitchDegrees;
         private double surfaceMetresPerSecond;
 
-        Launcher(LauncherConfig configured) {
+        /**
+         * Whether this wheel only throws what the robot's storage feeds it. Otherwise a ball
+         * lying in front of a robot whose intake and wheel share a nose would be thrown on the
+         * way in, without ever having been collected.
+         */
+        private final boolean fedOnly;
+
+        Launcher(LauncherConfig configured, boolean fedOnly) {
+            this.fedOnly = fedOnly;
             this.mouth = configured.mouth();
             this.transferEfficiency = configured.transferEfficiency();
             this.exitYawDegrees = configured.exitYawDegrees();
@@ -1220,6 +1354,9 @@ final class OdeFieldPhysics implements FieldPhysics {
         /** Kept because a sweep's force is worked out from it, once per ball per solver step. */
         private final double mass;
 
+        /** Whether it was just fed to a launcher and has yet to leave the robot's mouths. */
+        private boolean fed;
+
         /** Where this ball was the last time the world said something had moved. */
         private double baseX;
         private double baseY;
@@ -1236,8 +1373,7 @@ final class OdeFieldPhysics implements FieldPhysics {
             double radius = template.radiusMetres();
             this.body = OdeHelper.createBody(world);
 
-            double volume = 4.0 / 3.0 * Math.PI * radius * radius * radius;
-            this.mass = volume * BALL_DENSITY_KILOGRAMS_PER_CUBIC_METRE;
+            this.mass = template.massKilograms();
 
             DMass inertia = OdeHelper.createMass();
             inertia.setSphereTotal(mass, radius);

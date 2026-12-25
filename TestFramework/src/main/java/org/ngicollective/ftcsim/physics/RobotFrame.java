@@ -33,6 +33,16 @@ final class RobotFrame {
     }
 
     /**
+     * Where a ball of {@code radius} is put when it is fed into a mouth: the middle of it, or
+     * resting on the tiles when the mouth is lower than the ball is.
+     */
+    static Vec3 feedPoint(Pose2d pose, VolumeConfig volume, double radius) {
+        return new Vec3(fieldX(pose, volume.forwardMetres(), volume.leftMetres()),
+                fieldY(pose, volume.forwardMetres(), volume.leftMetres()),
+                Math.max(radius, volume.heightMetres()));
+    }
+
+    /**
      * Whether a ball of {@code radius} centred at {@code centre} touches a box fixed to the robot.
      *
      * <p>Touches, not contains. A sensor in an intake's mouth is looking at a ball the mouth is

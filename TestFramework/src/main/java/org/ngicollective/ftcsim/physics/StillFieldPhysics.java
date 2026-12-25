@@ -4,13 +4,16 @@ import org.ngicollective.ftcsim.camera.GameElement;
 import org.ngicollective.ftcsim.camera.Vec3;
 import org.ngicollective.ftcsim.sim.Chassis;
 import org.ngicollective.ftcsim.sim.FieldConfig;
+import org.ngicollective.ftcsim.sim.LauncherConfig;
 import org.ngicollective.ftcsim.sim.RobotConfig;
 import org.ngicollective.ftcsim.sim.SensorConfig;
 import org.ngicollective.ftcsim.sim.VolumeConfig;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A field whose balls stay exactly where the arrangement put them.
@@ -36,8 +39,16 @@ final class StillFieldPhysics implements FieldPhysics {
      */
     private final List<Integer> ids;
 
-    /** Whether the last {@link #advance} was followed by a capture; see {@link #moving()}. */
+    /** The balls aboard the robot, next out first. */
+    private final Map<Integer, GameElement> held = new LinkedHashMap<>();
+
+    private final RobotConfig robot;
+
+    /** Whether a ball has left or rejoined the field since the last {@link #advance}. */
     private boolean capturedSinceAdvance;
+
+    /** Whether one was fed just before the last {@link #advance}, which it has to outlive. */
+    private boolean fedBeforeAdvance;
 
     /**
      * The robot, or null when this hardware map declares no drivetrain.
@@ -51,10 +62,19 @@ final class StillFieldPhysics implements FieldPhysics {
     private final Chassis chassis;
 
     StillFieldPhysics(List<GameElement> arrangement, FieldConfig field, RobotConfig robot) {
+        this(arrangement, Collections.<GameElement>emptyList(), field, robot);
+    }
+
+    StillFieldPhysics(List<GameElement> arrangement, List<GameElement> preloads,
+                      FieldConfig field, RobotConfig robot) {
+        this.robot = robot;
         this.arrangement = new ArrayList<>(arrangement);
         this.ids = new ArrayList<>(arrangement.size());
         for (int id = 0; id < arrangement.size(); id++) {
             ids.add(id);
+        }
+        for (GameElement preload : preloads) {
+            held.put(arrangement.size() + held.size(), preload);
         }
         this.chassis = robot == null ? null : Chassis.kinematic(robot, field);
     }
@@ -70,7 +90,8 @@ final class StillFieldPhysics implements FieldPhysics {
         if (seconds < 0.0) {
             throw new IllegalArgumentException("cannot advance physics backwards");
         }
-        capturedSinceAdvance = false;
+        capturedSinceAdvance = fedBeforeAdvance;
+        fedBeforeAdvance = false;
         if (chassis != null) {
             chassis.step(seconds);
         }
@@ -162,6 +183,57 @@ final class StillFieldPhysics implements FieldPhysics {
         }
         capturedSinceAdvance |= !captured.isEmpty();
         return Collections.unmodifiableList(captured);
+    }
+
+    @Override
+    public void stow(VolumeConfig mouth, int capacity) {
+        if (chassis == null) {
+            return;
+        }
+        for (int i = 0; i < arrangement.size() && held.size() < capacity; ) {
+            GameElement element = arrangement.get(i);
+            if (RobotFrame.touches(chassis.pose(), mouth, element.centre(),
+                    element.radiusMetres())) {
+                held.put(ids.remove(i), element);
+                arrangement.remove(i);
+                capturedSinceAdvance = true;
+            } else {
+                i++;
+            }
+        }
+    }
+
+    /** The ball comes out and stays where it came out, since nothing here can be thrown. */
+    @Override
+    public boolean feed(String motorName) {
+        if (chassis == null || held.isEmpty()) {
+            return false;
+        }
+        LauncherConfig launcher = robot.launchers().get(motorName);
+        if (launcher == null) {
+            throw new IllegalArgumentException("no launcher is driven by a motor named \""
+                    + motorName + "\"; the ones this robot declares are "
+                    + robot.launchers().keySet());
+        }
+        int id = held.keySet().iterator().next();
+        GameElement ball = held.get(id);
+        Vec3 at = RobotFrame.feedPoint(chassis.pose(), launcher.mouth(),
+                ball.radiusMetres());
+        for (GameElement other : arrangement) {
+            if (other.centre().minus(at).length() < other.radiusMetres() + ball.radiusMetres()) {
+                return false;
+            }
+        }
+        held.remove(id);
+        ids.add(id);
+        arrangement.add(ball.movedTo(at));
+        fedBeforeAdvance = true;
+        return true;
+    }
+
+    @Override
+    public Map<Integer, GameElement> held() {
+        return Collections.unmodifiableMap(held);
     }
 
     /**

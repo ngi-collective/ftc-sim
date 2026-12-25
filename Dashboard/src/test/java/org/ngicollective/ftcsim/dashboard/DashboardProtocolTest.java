@@ -638,6 +638,7 @@ class DashboardProtocolTest {
     private static ScenePayload someScene() {
         return new ScenePayload(Collections.<ScenePayload.Tag>emptyList(),
                 Collections.<ScenePayload.Element>emptyList(),
+                Collections.<ScenePayload.Element>emptyList(),
                 Collections.<ScenePayload.Structure>emptyList());
     }
 

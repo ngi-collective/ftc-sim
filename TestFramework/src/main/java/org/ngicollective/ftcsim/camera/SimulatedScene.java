@@ -32,6 +32,7 @@ public final class SimulatedScene {
 
     private final List<TagCluster> clusters;
     private final List<GameElement> elements;
+    private final List<GameElement> preloads;
     private final List<Structure> structures;
     private final List<ScoringVolume> volumes;
     private final List<Surface> surfaces;
@@ -54,8 +55,9 @@ public final class SimulatedScene {
 
     public SimulatedScene(List<TagCluster> clusters, List<GameElement> elements,
                           FieldConfig field, int backgroundGrey) {
-        this(clusters, elements, Collections.<Structure>emptyList(),
-                Collections.<ScoringVolume>emptyList(), everythingAround(field), backgroundGrey);
+        this(clusters, elements, Collections.<GameElement>emptyList(),
+                Collections.<Structure>emptyList(), Collections.<ScoringVolume>emptyList(),
+                everythingAround(field), backgroundGrey);
     }
 
     /**
@@ -73,10 +75,11 @@ public final class SimulatedScene {
     }
 
     private SimulatedScene(List<TagCluster> clusters, List<GameElement> elements,
-                           List<Structure> structures, List<ScoringVolume> volumes,
+                           List<GameElement> preloads, List<Structure> structures, List<ScoringVolume> volumes,
                            List<Surface> surfaces, int backgroundGrey) {
         this.clusters = Collections.unmodifiableList(new ArrayList<>(clusters));
         this.elements = Collections.unmodifiableList(new ArrayList<>(elements));
+        this.preloads = Collections.unmodifiableList(new ArrayList<>(preloads));
         this.structures = Collections.unmodifiableList(new ArrayList<>(structures));
         this.volumes = Collections.unmodifiableList(new ArrayList<>(volumes));
         this.surfaces = surfaces;
@@ -92,8 +95,8 @@ public final class SimulatedScene {
      */
     public static SimulatedScene of(TagCluster... clusters) {
         return new SimulatedScene(Arrays.asList(clusters), Collections.<GameElement>emptyList(),
-                Collections.<Structure>emptyList(), Collections.<ScoringVolume>emptyList(),
-                Collections.<Surface>emptyList(), DEFAULT_BACKGROUND);
+                Collections.<GameElement>emptyList(), Collections.<Structure>emptyList(),
+                Collections.<ScoringVolume>emptyList(), Collections.<Surface>emptyList(), DEFAULT_BACKGROUND);
     }
 
     public List<TagCluster> clusters() {
@@ -102,6 +105,20 @@ public final class SimulatedScene {
 
     public List<GameElement> elements() {
         return elements;
+    }
+
+    /**
+     * The balls the robot starts out holding, first out first. Not on the field, so not drawn:
+     * their positions mean nothing until the robot lets go of them.
+     */
+    public List<GameElement> preloads() {
+        return preloads;
+    }
+
+    /** This scene with the robot already holding {@code held}. */
+    public SimulatedScene withPreloads(List<GameElement> held) {
+        return new SimulatedScene(clusters, elements, held, structures, volumes, surfaces,
+                background);
     }
 
     /** The field furniture a robot can run into: the HIVE Structure and the FLOWERs. */
@@ -132,7 +149,7 @@ public final class SimulatedScene {
      * what puts them here, once, and everything derived from that scene carries them along.</p>
      */
     public SimulatedScene withStructures(List<Structure> added) {
-        return new SimulatedScene(clusters, elements, added, volumes, surfaces, background);
+        return new SimulatedScene(clusters, elements, preloads, added, volumes, surfaces, background);
     }
 
     /**
@@ -143,7 +160,7 @@ public final class SimulatedScene {
      * balls lying on it.</p>
      */
     public SimulatedScene withScoringVolumes(List<ScoringVolume> added) {
-        return new SimulatedScene(clusters, elements, structures, added, surfaces, background);
+        return new SimulatedScene(clusters, elements, preloads, structures, added, surfaces, background);
     }
 
     /**
@@ -157,7 +174,7 @@ public final class SimulatedScene {
      * configured.</p>
      */
     public SimulatedScene on(FieldConfig field) {
-        return new SimulatedScene(clusters, elements, structures, volumes,
+        return new SimulatedScene(clusters, elements, preloads, structures, volumes,
                 everythingAround(field), background);
     }
 
@@ -219,7 +236,7 @@ public final class SimulatedScene {
                     : volume.movedTo(rotate(volume.pose(), volume.attachedTo(), turn, turned)));
         }
 
-        return new SimulatedScene(movedClusters, elements, turned, movedVolumes, surfaces,
+        return new SimulatedScene(movedClusters, elements, preloads, turned, movedVolumes, surfaces,
                 background);
     }
 
@@ -253,7 +270,7 @@ public final class SimulatedScene {
      * the field it rolls on.</p>
      */
     public SimulatedScene withElements(List<GameElement> moved) {
-        return new SimulatedScene(clusters, moved, structures, volumes, surfaces, background);
+        return new SimulatedScene(clusters, moved, preloads, structures, volumes, surfaces, background);
     }
 
     /**

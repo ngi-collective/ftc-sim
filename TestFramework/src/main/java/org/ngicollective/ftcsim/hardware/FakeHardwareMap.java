@@ -190,7 +190,7 @@ public class FakeHardwareMap extends HardwareMap {
             if (mechanisms != null) {
                 // Before the step: a roller's power has to be in the world the solver is about to
                 // run, or every intake acts on the command before last.
-                mechanisms.applyMechanisms(physics);
+                mechanisms.applyMechanisms(physics, seconds);
             }
             // Before the devices, and the camera is a device. Stepping the world after the camera
             // had rendered would stream frames of where the balls were a tick ago, while the field
