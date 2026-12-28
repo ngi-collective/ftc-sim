@@ -36,6 +36,12 @@ Then describe your robot:
 3. **Register it** with one line naming the class in
    `TeamCode/src/simulated/resources/META-INF/services/org.ngicollective.ftcsim.hardware.SimulatedRobot`.
 
+A robot with a Limelight 3A adds a `limelight` block to its physics file, with the same mount fields
+as `camera`, and `addLimelight` to its class; `example.json` and `ExampleRobot` show both. OpModes get
+the SDK's own `Limelight3A`, seeing the simulated field's AprilTags. To try it, drive up to a HIVE in
+`mise run dashboard` and run `Sensor: Limelight3A`. Limits are in
+`docs/adr/0011-the-limelight-is-simulated-at-its-http-server.md`.
+
 What you get:
 
 - a `simulated` build flavour beside `robot`. The competition APK contains none of the simulator.

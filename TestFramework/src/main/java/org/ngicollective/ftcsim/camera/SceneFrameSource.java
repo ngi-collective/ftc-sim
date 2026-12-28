@@ -47,6 +47,11 @@ public final class SceneFrameSource implements FrameSource {
         this.scene = scene;
     }
 
+    /** Where the robot carrying this camera is, for anything else on it that looks at the scene. */
+    public Pose2d robotPose() {
+        return robotPose.pose();
+    }
+
     /** The camera's optics and mount. */
     public SimulatedCamera camera() {
         return camera;
