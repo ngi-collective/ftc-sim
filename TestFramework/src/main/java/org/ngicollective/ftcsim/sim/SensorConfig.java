@@ -54,6 +54,14 @@ public final class SensorConfig {
         this.maxRange = maxRangeMetres;
     }
 
+    /** A line of sight: what a distance sensor aimed this way would be, for anything that looks. */
+    public static SensorConfig beam(String name, double forwardMetres, double leftMetres,
+                                    double heightMetres, double yawDegrees, double pitchDegrees,
+                                    double maxRangeMetres) {
+        return new SensorConfig(name, Kind.DISTANCE, null, forwardMetres, leftMetres, heightMetres,
+                yawDegrees, pitchDegrees, maxRangeMetres);
+    }
+
     static SensorConfig from(String name, ConfigJson json) {
         Kind kind = kindOf(name, json);
         switch (kind) {

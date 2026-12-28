@@ -287,7 +287,7 @@ export function setTopLevel(state: BuilderState, key: string, value: unknown): B
  * Pinpoint. There is one of each at most, so they are blocks rather than rows, and their {@code
  * name} shares the hardwareMap namespace with every motor, servo and sensor.
  */
-export type DeviceBlock = 'imu' | 'camera' | 'pinpoint';
+export type DeviceBlock = 'imu' | 'camera' | 'pinpoint' | 'limelight';
 
 /** A top-level block the page edits field by field: a device's, or the chassis's. */
 export type Block = DeviceBlock | 'chassis';
@@ -399,6 +399,8 @@ function deviceNames(state: BuilderState): string[] {
     blockName(state, 'camera'),
   ];
   if (blockFields(state, 'pinpoint')) names.push(blockName(state, 'pinpoint'));
+  // Not edited on this page, but a device all the same: a second one of its name fails at INIT.
+  if (blockFields(state, 'limelight')) names.push(blockName(state, 'limelight'));
   return names;
 }
 

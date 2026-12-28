@@ -225,6 +225,9 @@ public class ExampleRobot implements SimulatedRobot {
                     }
                 });
         builder.addWebcam(camera.name(), frames, camera.framesPerSecond());
+        if (config.limelight() != null) {
+            builder.addLimelight(config.limelight(), frames);
+        }
 
         FakeHardwareMap hardware = builder.withDrivetrain(config, snapshot.field)
                 .withMechanisms(config).build();

@@ -162,6 +162,15 @@ describe('the robot config model', () => {
     expect(Object.keys(saved)).toEqual(Object.keys(document));
   });
 
+  it('refuses a device that takes the Limelight\'s name', () => {
+    const limelight = { name: 'limelight', forwardMetres: 0.16 };
+    const state = fromDocument({ ...example, limelight });
+    expect(problems(state, 'example')).toEqual([]);
+    expect(problems(setBlockName(state, 'camera', 'limelight'), 'example')).toContain(
+      '"limelight" names 2 devices',
+    );
+  });
+
   it('adds a pinpoint the loader accepts, edits it, and removes it', () => {
     let state = fromDocument(example);
     expect(blockFields(state, 'pinpoint')).toBeNull();

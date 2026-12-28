@@ -1,6 +1,7 @@
 package org.ngicollective.ftcsim.hardware;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.hardware.HardwareDevice;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
@@ -25,12 +26,14 @@ import org.ngicollective.ftcsim.behavior.VoltageBehaviors;
 import org.ngicollective.ftcsim.behavior.VoltageState;
 import org.ngicollective.ftcsim.camera.FrameSource;
 import org.ngicollective.ftcsim.camera.GameElement;
+import org.ngicollective.ftcsim.camera.LimelightVision;
 import org.ngicollective.ftcsim.camera.SceneFrameSource;
 import org.ngicollective.ftcsim.camera.Structure;
 import org.ngicollective.ftcsim.physics.FieldPhysics;
 import org.ngicollective.ftcsim.physics.PivotState;
 import org.ngicollective.ftcsim.sim.DriveModel;
 import org.ngicollective.ftcsim.sim.FieldConfig;
+import org.ngicollective.ftcsim.sim.LimelightConfig;
 import org.ngicollective.ftcsim.sim.MechanismModel;
 import org.ngicollective.ftcsim.sim.PinpointMount;
 import org.ngicollective.ftcsim.sim.RobotConfig;
@@ -92,6 +95,9 @@ public class FakeHardwareMap extends HardwareMap {
         if (device != null && classOrInterface.isInstance(device)) {
             return classOrInterface.cast(device);
         }
+        if (device instanceof FakeLimelight && classOrInterface.isAssignableFrom(Limelight3A.class)) {
+            return classOrInterface.cast(((FakeLimelight) device).driver());
+        }
         HardwareDevice driver = drivers.get(name);
         if (driver != null && classOrInterface.isInstance(driver)) {
             return classOrInterface.cast(driver);
@@ -120,6 +126,11 @@ public class FakeHardwareMap extends HardwareMap {
      */
     public FakePinpoint pinpoint(String name) {
         return require(name, FakePinpoint.class);
+    }
+
+    /** The simulated Limelight behind the SDK driver of this name. */
+    public FakeLimelight limelight(String name) {
+        return require(name, FakeLimelight.class);
     }
 
     /** The simulated webcam configured under {@code name}. */
@@ -159,6 +170,11 @@ public class FakeHardwareMap extends HardwareMap {
      */
     public void setPhysics(FieldPhysics physics) {
         this.physics = physics;
+        for (FakeDevice<?> device : fakes.values()) {
+            if (device instanceof FakeLimelight) {
+                ((FakeLimelight) device).setPhysics(physics);
+            }
+        }
         if (drive != null && physics != null && physics.chassis() != null) {
             drive.useChassis(physics.chassis());
         }
@@ -361,6 +377,26 @@ public class FakeHardwareMap extends HardwareMap {
         }
 
         /**
+         * Adds a Limelight 3A looking at the same field as the webcam.
+         *
+         * <p>An OpMode that asks for a {@code Limelight3A} by this name gets the SDK's own driver,
+         * polling a {@link FakeLimelight}. The field comes from the webcam's frame source, so a
+         * scenario or a tipping HIVE shows up in both at once.</p>
+         */
+        public Builder addLimelight(LimelightConfig config, SceneFrameSource field) {
+            return addLimelight(config, field, new LimelightVision());
+        }
+
+        /** Adds a Limelight 3A with chosen vision, for a test that wants no noise. */
+        public Builder addLimelight(LimelightConfig config, SceneFrameSource field,
+                                    LimelightVision vision) {
+            FakeLimelight limelight = new FakeLimelight(config, field, vision);
+            map.register(limelight);
+            map.put(config.name(), limelight);
+            return this;
+        }
+
+        /**
          * Adds a simulated webcam under the name an OpMode looks it up by.
          *
          * <p>The frame source is what the camera sees. Thirty frames a second of simulated time
@@ -484,7 +520,7 @@ public class FakeHardwareMap extends HardwareMap {
                 FieldPhysics world = FieldPhysics.of(
                         Collections.<GameElement>emptyList(), Collections.<Structure>emptyList(),
                         drivetrainField, drivetrainRobot);
-                map.physics = world;
+                map.setPhysics(world);
                 map.drive = new DriveModel(
                         drivetrainRobot, drivetrainField, map, world.chassis());
             }

@@ -302,6 +302,12 @@ replaces `FtcRobotControllerService.setupRobot`, which is what waits for the net
   decodes those ticks with the offsets, directions and resolution the OpMode *told* it, so a
   mis-tuned Pinpoint drifts the way a real one does. Velocity is field-frame, as Pedro Pathing
   reads it. Firmware version 3.
+- **A Limelight 3A is simulated at its HTTP server, not at the driver.** A robot-config `limelight`
+  block (name, the camera mount's six fields, optional `widthPixels`, `heightPixels` and
+  `framesPerSecond`) describes it; an OpMode gets the SDK's real `Limelight3A`, polling `FakeLimelight`
+  on 127.0.0.x:5807. AprilTags only, and `botpose` needs an uploaded field map. The SDK polls in real
+  time, so a test calls `FakeLimelight.awaitPoll` before reading. See
+  `docs/adr/0011-the-limelight-is-simulated-at-its-http-server.md`.
 - A standing start **is not instantaneous**: grip bounds acceleration, so the example robot reaches its
   1.57 m/s free speed in about three tenths of a second (measured on a live session: 0.50 m/s at
   0.1 s, 1.12 at 0.2 s, 1.564 at 0.3 s). Assertions that assume a robot leaves the
